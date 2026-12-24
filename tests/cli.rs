@@ -126,20 +126,9 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-/// hasconfig includeIf conditions arrived in git 2.36. Tests that need them
-/// skip rather than fail on an older git; path rules are the only thing
-/// cloakroom promises everywhere.
-fn git_supports_hasconfig() -> bool {
-    let output = Command::new("git").arg("version").output().unwrap();
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut parts = text.trim().rsplit(' ').next().unwrap_or("0.0").split('.');
-    let major: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
-    let minor: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
-    (major, minor) >= (2, 36)
-}
-
 /// The standard fixture: two profiles, one of them unused, and both kinds of
-/// rule pointing at the other. The unused profile makes pruning testable.
+/// rule pointing at the other. The unused profile makes pruning testable. The
+/// remote rule needs git 2.36.
 const SAMPLE: &str = r#"[profiles.personal]
 name = "Pat Personal"
 email = "pat@example.com"
@@ -390,9 +379,6 @@ fn status_names_the_profile_for_a_gitdir_match() {
 /// select the profile.
 #[test]
 fn status_names_the_profile_for_a_remote_match() {
-    if !git_supports_hasconfig() {
-        return;
-    }
     let tree = TempTree::new("status-remote");
     tree.write_config(SAMPLE);
     cloakroom(&tree, &tree.home(), &["init"]);
