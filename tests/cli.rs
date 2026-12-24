@@ -308,6 +308,43 @@ fn init_keeps_an_edited_config() {
     assert_eq!(tree.read_generated("root.gitconfig"), golden_root());
 }
 
+/// Init puts the include in ~/.config/git/config when there is no ~/.gitconfig,
+/// and git still reads it from there once there is one. The current directory
+/// has no say in either, so a broken repository must not stop init.
+#[test]
+fn init_finds_its_include_in_every_global_file_and_from_anywhere() {
+    let tree = TempTree::new("init-anywhere");
+    let broken = repo(&tree, "broken");
+    std::fs::write(broken.join(".git/config"), "[broken").unwrap();
+    std::fs::create_dir_all(tree.home().join(".config/git")).unwrap();
+    std::fs::write(tree.home().join(".config/git/config"), "").unwrap();
+
+    let output = cloakroom(&tree, &broken, &["init"]);
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    assert!(stdout(&output).contains("added include.path"));
+
+    std::fs::write(tree.home().join(".gitconfig"), "").unwrap();
+    let output = cloakroom(&tree, &broken, &["init"]);
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    assert!(stdout(&output).contains("already includes"));
+}
+
+/// An exported GIT_DIR names a repository from any directory. An include in
+/// that repository's own config does not make up for a missing global one.
+#[test]
+fn init_does_not_count_an_include_from_an_exported_git_dir() {
+    let tree = TempTree::new("init-git-dir");
+    let repo = repo(&tree, "app");
+    git(&tree, &repo, &["config", "include.path", INCLUDE_PATH]);
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cloakroom"));
+    command.arg("init").current_dir(tree.home());
+    sandbox(&mut command, &tree);
+    let output = command.env("GIT_DIR", repo.join(".git")).output().unwrap();
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    assert_eq!(global_include_paths(&tree), [INCLUDE_PATH]);
+}
+
 /// config.toml is often a symlink into a dotfiles checkout. While its target is
 /// missing, init has to leave the link and the generated tree alone.
 #[cfg(unix)]
