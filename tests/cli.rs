@@ -822,6 +822,7 @@ fn apply_keeps_the_previous_root_when_an_object_write_fails() {
 
     let output = cloakroom(&tree, &tree.home(), &["apply"]);
     assert_eq!(code(&output), 2, "stdout: {}", stdout(&output));
+    assert!(stderr(&output).contains("cloakroom/generated"));
     assert_eq!(tree.read_generated("root.gitconfig"), root_before);
 }
 
