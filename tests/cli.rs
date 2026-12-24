@@ -308,6 +308,24 @@ fn init_keeps_an_edited_config() {
     assert_eq!(tree.read_generated("root.gitconfig"), golden_root());
 }
 
+/// config.toml is often a symlink into a dotfiles checkout. While its target is
+/// missing, init has to leave the link and the generated tree alone.
+#[cfg(unix)]
+#[test]
+fn init_keeps_a_dangling_config_symlink() {
+    let tree = TempTree::new("init-dangling");
+    tree.write_config(SAMPLE);
+    cloakroom(&tree, &tree.home(), &["init"]);
+    let config = tree.config_dir().join("config.toml");
+    std::fs::remove_file(&config).unwrap();
+    std::os::unix::fs::symlink(tree.home().join("dotfiles/config.toml"), &config).unwrap();
+
+    let output = cloakroom(&tree, &tree.home(), &["init"]);
+    assert_eq!(code(&output), 2, "stdout: {}", stdout(&output));
+    assert!(config.is_symlink());
+    assert_eq!(tree.read_generated("root.gitconfig"), golden_root());
+}
+
 /// Byte-for-byte output, then a second run that reports only "unchanged".
 /// The second half is the real claim: apply is idempotent, so it can be run
 /// from a shell hook without rewriting files git may be reading.

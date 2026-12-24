@@ -91,8 +91,10 @@ fn init() -> anyhow::Result<RunStatus> {
     let layout = Layout::from_env()?;
     std::fs::create_dir_all(layout.objects_dir())?;
 
+    // Not is_file(), which is false for a symlink into a dotfiles checkout that
+    // is away right now. The starter would replace the link.
     let config_file = layout.config_file();
-    if config_file.is_file() {
+    if config_file.symlink_metadata().is_ok() {
         println!("kept existing {}", config_file.display());
     } else {
         file_io::write_atomic(&config_file, STARTER_CONFIG)?;
