@@ -281,6 +281,21 @@ fn init_creates_the_tree_and_exactly_one_managed_include() {
     assert_eq!(before, after);
 }
 
+/// Git never expands XDG_CONFIG_HOME in an include, so the path is absolute.
+#[test]
+fn init_follows_xdg_config_home() {
+    let tree = TempTree::new("init-xdg");
+    let xdg = tree.home().join("xdg");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cloakroom"));
+    command.arg("init");
+    sandbox(&mut command, &tree);
+    let output = command.env("XDG_CONFIG_HOME", &xdg).output().unwrap();
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    let root = xdg.join("cloakroom/generated/root.gitconfig");
+    assert!(root.is_file());
+    assert_eq!(global_include_paths(&tree), [root.to_str().unwrap()]);
+}
+
 #[test]
 fn init_keeps_an_edited_config() {
     let tree = TempTree::new("init-keeps");
