@@ -212,8 +212,7 @@ fn write_generated(layout: &Layout, config: &Config) -> anyhow::Result<String> {
 /// the status; this only prints it.
 fn status() -> anyhow::Result<RunStatus> {
     let layout = Layout::from_env()?;
-    let cwd = std::env::current_dir()?;
-    let report = crate::status::report(&cwd, &layout)?;
+    let report = crate::status::report(&layout)?;
     for line in &report.lines {
         println!("{line}");
     }
@@ -221,11 +220,10 @@ fn status() -> anyhow::Result<RunStatus> {
 }
 
 /// Print the health report. Read-only, so it is safe to run anywhere, and it
-/// never repairs; every issue line names the command that fixes it.
+/// never repairs.
 fn doctor() -> anyhow::Result<RunStatus> {
     let layout = Layout::from_env()?;
-    let cwd = std::env::current_dir()?;
-    let report = crate::doctor::report(&cwd, &layout)?;
+    let report = crate::doctor::report(&layout)?;
     for line in &report.lines {
         println!("{line}");
     }

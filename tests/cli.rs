@@ -482,6 +482,23 @@ fn status_names_the_profile_for_a_gitdir_match() {
         report.contains("profile:    work (selected by cloakroom)"),
         "report: {report}"
     );
+
+    // A linked worktree counts as its main repository, wherever it lives.
+    git(&tree, &repo, &["commit", "--quiet", "--allow-empty", "-mx"]);
+    git(&tree, &repo, &["worktree", "add", "--quiet", "../../../wt"]);
+    let worktree = tree.home().join("wt");
+    let output = cloakroom(&tree, &worktree, &["status"]);
+    let report = stdout(&output);
+    assert!(
+        report.contains("src/work/app/.git/worktrees/wt\n"),
+        "report: {report}"
+    );
+    assert!(report.contains("profile:    work"), "report: {report}");
+
+    // Without that repository there is nothing to vouch for.
+    std::fs::remove_dir_all(&repo).unwrap();
+    let output = cloakroom(&tree, &worktree, &["doctor"]);
+    assert_eq!(code(&output), 2, "stdout: {}", stdout(&output));
 }
 
 /// The repository sits nowhere near a path rule, so only the remote can
@@ -524,12 +541,22 @@ fn status_reports_a_foreign_identity_as_no_profile() {
         &["config", "--global", "user.email", "pat@global.example"],
     );
     let repo = repo(&tree, "elsewhere/app");
+    git(&tree, &repo, &["config", "user.name", "Pat Local"]);
 
     let output = cloakroom(&tree, &repo, &["status"]);
     assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
     let report = stdout(&output);
     assert!(report.contains("pat@global.example"), "report: {report}");
     assert!(report.contains("profile:    none"), "report: {report}");
+    // Each value names its own file.
+    assert!(
+        report.contains("name from:  .git/config"),
+        "report: {report}"
+    );
+    assert!(
+        report.contains(".gitconfig (scope global)"),
+        "report: {report}"
+    );
 }
 
 /// A hand-written cloakroom.profile with a matching identity beside it.
@@ -560,6 +587,18 @@ fn status_rejects_an_external_profile_marker() {
     assert!(stdout(&output).contains("identity is overridden"));
 }
 
+/// A marker with no name or email beside it must not read as selected.
+#[test]
+fn status_rejects_a_profile_marker_without_an_identity() {
+    let tree = TempTree::new("status-marker-only");
+    let repo = repo(&tree, "marker-only/app");
+    git(&tree, &repo, &["config", "cloakroom.profile", "work"]);
+
+    let output = cloakroom(&tree, &repo, &["status"]);
+    assert_eq!(code(&output), 1, "stdout: {}", stdout(&output));
+    assert!(stdout(&output).contains("identity is overridden"));
+}
+
 #[test]
 fn status_without_any_identity_exits_one() {
     let tree = TempTree::new("status-none");
@@ -574,7 +613,65 @@ fn status_outside_a_repository_still_reports() {
     let tree = TempTree::new("status-norepo");
     let output = cloakroom(&tree, &tree.home(), &["status"]);
     let report = stdout(&output);
-    assert!(report.contains("repository: none"), "report: {report}");
+    assert!(report.contains("git dir:    none"), "report: {report}");
+}
+
+/// Git resolves an identity in a bare repository, for tags among others.
+#[test]
+fn reports_work_in_a_bare_repository() {
+    let tree = TempTree::new("bare");
+    tree.write_config(SAMPLE_ALL_USED);
+    cloakroom(&tree, &tree.home(), &["init"]);
+    let bare = tree.home().join("src/work/app.git");
+    git(
+        &tree,
+        &tree.home(),
+        &["init", "--quiet", "--bare", bare.to_str().unwrap()],
+    );
+
+    for report in ["status", "doctor"] {
+        let output = cloakroom(&tree, &bare, &[report]);
+        assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    }
+}
+
+/// A worktree removed while a shell is still in it. Init does not need the
+/// directory. Status does, and git's own message says what is missing.
+#[cfg(unix)]
+#[test]
+fn init_works_in_a_deleted_directory_and_status_says_so() {
+    let tree = TempTree::new("deleted-directory");
+    let gone = tree.home().join("gone");
+    std::fs::create_dir(&gone).unwrap();
+    let mut command = Command::new("sh");
+    command
+        .args(["-c", r#"rmdir "$PWD" && "$0" init && exec "$0" status"#])
+        .arg(env!("CARGO_BIN_EXE_cloakroom"))
+        .current_dir(&gone);
+    sandbox(&mut command, &tree);
+    let output = command.output().unwrap();
+    assert_eq!(code(&output), 2, "stdout: {}", stdout(&output));
+    assert!(stderr(&output).contains("current working directory"));
+    assert_eq!(global_include_paths(&tree), [INCLUDE_PATH]);
+}
+
+/// Git translates "not a git repository", so cloakroom has to ask for English.
+/// The stand-in speaks it only when told to.
+#[cfg(unix)]
+#[test]
+fn status_recognizes_no_repository_in_any_language() {
+    let tree = TempTree::new("status-language");
+    let script = r#"case "$LC_ALL $*" in
+*config*) ;;
+C\ *) echo "fatal: not a git repository (or any of the parent directories): .git" >&2; exit 128 ;;
+*) echo "Schwerwiegend: Kein Git-Repository" >&2; exit 128 ;;
+esac"#;
+    let output = cloakroom_with_git(&tree, script, &["status"]);
+    assert!(
+        stdout(&output).contains("git dir:    none"),
+        "stderr: {}",
+        stderr(&output)
+    );
 }
 
 #[test]
@@ -703,44 +800,41 @@ fn doctor_flags_a_missing_managed_include() {
     assert!(stdout(&output).contains("does not include"));
 }
 
+/// The email repeats the profile's own, which is an override all the same. Git
+/// refuses the empty name, and the report has to survive that.
 #[test]
 fn doctor_flags_a_local_identity_override() {
-    let tree = TempTree::new("doctor-override");
-    tree.write_config(SAMPLE_ALL_USED);
-    cloakroom(&tree, &tree.home(), &["init"]);
-    let repo = repo(&tree, "src/work/app");
-    git(
-        &tree,
-        &repo,
-        &["config", "user.email", "someone@else.example"],
-    );
+    for (key, value) in [
+        ("user.name", "Someone Else"),
+        ("user.name", ""),
+        ("user.email", "pat@work.example"),
+    ] {
+        let tree = TempTree::new("doctor-override");
+        tree.write_config(SAMPLE_ALL_USED);
+        cloakroom(&tree, &tree.home(), &["init"]);
+        let repo = repo(&tree, "src/work/app");
+        git(&tree, &repo, &["config", key, value]);
 
-    let output = cloakroom(&tree, &repo, &["doctor"]);
-    assert_eq!(code(&output), 1, "stdout: {}", stdout(&output));
-    let report = stdout(&output);
-    assert!(
-        report.contains("cloakroom profile work sets \"pat@work.example\""),
-        "report: {report}"
-    );
-    assert!(!report.contains("ok: the identity"), "report: {report}");
-}
-
-#[test]
-fn doctor_flags_a_local_name_override() {
-    let tree = TempTree::new("doctor-name-override");
-    tree.write_config(SAMPLE_ALL_USED);
-    cloakroom(&tree, &tree.home(), &["init"]);
-    let repo = repo(&tree, "src/work/name-override");
-    git(&tree, &repo, &["config", "user.name", "Someone Else"]);
-
-    let output = cloakroom(&tree, &repo, &["doctor"]);
-    assert_eq!(code(&output), 1, "stdout: {}", stdout(&output));
-    assert!(stdout(&output).contains("cloakroom profile work sets \"Pat Work\""));
+        let output = cloakroom(&tree, &repo, &["doctor"]);
+        let report = stdout(&output);
+        assert_eq!(code(&output), 1, "report: {report}");
+        assert!(
+            report.contains(&format!(
+                "{key} {value:?} from .git/config (scope local) overrides cloakroom profile work"
+            )),
+            "report: {report}"
+        );
+        assert_eq!(
+            report.contains("git records no author: fatal: empty ident name"),
+            value.is_empty(),
+            "report: {report}"
+        );
+        assert!(!report.contains("ok: git uses"), "report: {report}");
+    }
 }
 
 /// An empty config in a sandbox with no system or global identity. Nothing
-/// is broken; git has no name or email here, and doctor says so
-/// because git will refuse the next commit.
+/// is broken; git has no name or email here, and doctor says so.
 #[test]
 fn doctor_reports_missing_identity_fields() {
     let tree = TempTree::new("doctor-missing-identity");
@@ -808,7 +902,7 @@ fn doctor_flags_a_generated_marker_missing_from_the_source() {
 
     let output = cloakroom(&tree, &repo, &["doctor"]);
     assert_eq!(code(&output), 1, "stdout: {}", stdout(&output));
-    assert!(stdout(&output).contains("profile marker \"work\" is not in config.toml"));
+    assert!(stdout(&output).contains("work.gitconfig is not in the current manifest"));
 }
 
 /// A broken config does not stop the already generated files from selecting
@@ -824,6 +918,7 @@ fn doctor_still_checks_a_selected_identity_when_the_config_is_invalid() {
     let output = cloakroom(&tree, &repo, &["doctor"]);
     assert_eq!(code(&output), 1, "stdout: {}", stdout(&output));
     assert!(stdout(&output).contains("unknown profile"));
+    assert!(stdout(&output).contains("ok: git uses profile work here"));
 }
 
 /// The publish order under failure. A directory is created where the new
@@ -869,6 +964,31 @@ fn status_flags_an_override_on_a_selected_profile() {
         );
         assert!(report.contains(shown), "report: {report}");
         assert!(!report.contains(absent), "report: {report}");
+    }
+}
+
+/// author.email and committer.email outrank user.email, so the commit does not
+/// get the profile's address even though every user.* value comes from it.
+#[test]
+fn reports_flag_an_identity_that_git_does_not_record() {
+    let tree = TempTree::new("recorded-instead");
+    tree.write_config(SAMPLE_ALL_USED);
+    cloakroom(&tree, &tree.home(), &["init"]);
+    let repo = repo(&tree, "src/work/app");
+    git(&tree, &repo, &["config", "author.email", "a@b.example"]);
+    git(&tree, &repo, &["config", "committer.email", "c@d.example"]);
+
+    for command in ["status", "doctor"] {
+        let output = cloakroom(&tree, &repo, &[command]);
+        let report = stdout(&output);
+        assert_eq!(code(&output), 1, "report: {report}");
+        for line in [
+            "git records author Pat Work <a@b.example>, not Pat Work <pat@work.example>; check GIT_AUTHOR_* and author.*",
+            "git records committer Pat Work <c@d.example>, not Pat Work <pat@work.example>; check GIT_COMMITTER_* and committer.*",
+        ] {
+            assert!(report.contains(line), "report: {report}");
+        }
+        assert!(!report.contains("ok: git uses"), "report: {report}");
     }
 }
 
