@@ -50,7 +50,7 @@ impl Doctor {
 /// then the files it should have produced, then git's ability to use them,
 /// then what git resolves in this repository. Only the generated-file check
 /// depends on an earlier one, since comparing files needs a config to compile.
-pub(crate) fn report(cwd: &Path, layout: &Layout) -> anyhow::Result<Report> {
+pub(crate) fn report(layout: &Layout) -> anyhow::Result<Report> {
     let mut doctor = Doctor {
         lines: Vec::new(),
         status: RunStatus::Clean,
@@ -62,7 +62,7 @@ pub(crate) fn report(cwd: &Path, layout: &Layout) -> anyhow::Result<Report> {
     }
     check_include(&mut doctor, layout)?;
     check_git_version(&mut doctor, config.as_ref())?;
-    check_identity(&mut doctor, cwd, layout, config.as_ref())?;
+    check_identity(&mut doctor, layout, config.as_ref())?;
 
     Ok(Report {
         lines: doctor.lines,
@@ -245,16 +245,15 @@ fn check_git_version(doctor: &mut Doctor, config: Option<&Config>) -> anyhow::Re
 /// need the config stop early when there is none.
 fn check_identity(
     doctor: &mut Doctor,
-    cwd: &Path,
     layout: &Layout,
     config: Option<&Config>,
 ) -> anyhow::Result<()> {
-    if git::git_dir(cwd)?.is_none() {
+    if git::git_dir()?.is_none() {
         doctor.note("not inside a git repository; identity checks skipped");
         return Ok(());
     }
 
-    let identity = git::effective_identity(cwd)?;
+    let identity = git::effective_identity()?;
     if identity.name.is_none() {
         doctor.issue("no user.name resolves in this repository");
     }

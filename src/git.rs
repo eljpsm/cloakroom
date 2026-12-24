@@ -15,12 +15,11 @@ use anyhow::Context;
 /// Run git and hand back the raw `Output`. Only failure to spawn is an error
 /// here: git's exit codes carry meaning (see `global_include_paths`) and each
 /// caller decides what its own nonzero status means.
-fn run(configure: impl FnOnce(&mut Command)) -> anyhow::Result<Output> {
-    let mut command = Command::new("git");
-    // Git translates its messages, and `git_dir` matches one of them.
-    command.env("LC_ALL", "C");
-    configure(&mut command);
-    command
+fn run(args: &[&str]) -> anyhow::Result<Output> {
+    Command::new("git")
+        .args(args)
+        // Git translates its messages, and `git_dir` matches one of them.
+        .env("LC_ALL", "C")
         .output()
         .context("failed to run git; is it installed?")
 }
@@ -32,9 +31,7 @@ fn stderr_of(output: &Output) -> String {
 /// (major, minor) of the installed git, or None when the version string is
 /// not a shape we recognize.
 pub(crate) fn version() -> anyhow::Result<Option<(u32, u32)>> {
-    let output = run(|command| {
-        command.arg("version");
-    })?;
+    let output = run(&["version"])?;
     if !output.status.success() {
         anyhow::bail!("git version failed: {}", stderr_of(&output));
     }
@@ -92,20 +89,18 @@ fn parse_version(text: &str) -> Option<(u32, u32)> {
 /// `--get-all` exits 1 with empty output when the key is unset; that is
 /// "none", not a failure, and only a different failure is an error.
 pub(crate) fn global_include_paths() -> anyhow::Result<Vec<String>> {
-    let output = run(|command| {
-        command.args([
-            "-C",
-            "/",
-            "--git-dir=/dev/null",
-            "config",
-            "--global",
-            "--includes",
-            "--path",
-            "--null",
-            "--get-all",
-            "include.path",
-        ]);
-    })?;
+    let output = run(&[
+        "-C",
+        "/",
+        "--git-dir=/dev/null",
+        "config",
+        "--global",
+        "--includes",
+        "--path",
+        "--null",
+        "--get-all",
+        "include.path",
+    ])?;
     if output.status.success() {
         return Ok(output
             .stdout
@@ -152,18 +147,16 @@ pub(crate) fn same_target(left: &Path, right: &Path) -> bool {
 /// the only write cloakroom makes outside its own directory. Run outside any
 /// repository, like `global_include_paths`.
 pub(crate) fn add_global_include(path: &str) -> anyhow::Result<()> {
-    let output = run(|command| {
-        command.args([
-            "-C",
-            "/",
-            "--git-dir=/dev/null",
-            "config",
-            "--global",
-            "--add",
-            "include.path",
-            path,
-        ]);
-    })?;
+    let output = run(&[
+        "-C",
+        "/",
+        "--git-dir=/dev/null",
+        "config",
+        "--global",
+        "--add",
+        "include.path",
+        path,
+    ])?;
     if !output.status.success() {
         anyhow::bail!(
             "git config --add include.path failed: {}",
@@ -173,17 +166,12 @@ pub(crate) fn add_global_include(path: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The git directory for `cwd`, or None outside a repository. It is the path
+/// The current git directory, or None outside a repository. It is the path
 /// that `gitdir` conditions match, and a bare repository has one too. Only
 /// "not a git repository" becomes None; any other failure is an error, so an
 /// unreadable repository is never reported as no repository.
-pub(crate) fn git_dir(cwd: &Path) -> anyhow::Result<Option<PathBuf>> {
-    let output = run(|command| {
-        command
-            .arg("-C")
-            .arg(cwd)
-            .args(["rev-parse", "--absolute-git-dir"]);
-    })?;
+pub(crate) fn git_dir() -> anyhow::Result<Option<PathBuf>> {
+    let output = run(&["rev-parse", "--absolute-git-dir"])?;
     if output.status.success() {
         let text = String::from_utf8_lossy(&output.stdout);
         return Ok(Some(PathBuf::from(text.trim_end())));
@@ -220,16 +208,14 @@ pub(crate) struct EffectiveIdentity {
 /// guaranteed to come from the same resolution. Reading them separately
 /// could interleave with an edit and produce a report of a state that never
 /// existed.
-pub(crate) fn effective_identity(cwd: &Path) -> anyhow::Result<EffectiveIdentity> {
-    let output = run(|command| {
-        command.arg("-C").arg(cwd).args([
-            "config",
-            "--null",
-            "--list",
-            "--show-scope",
-            "--show-origin",
-        ]);
-    })?;
+pub(crate) fn effective_identity() -> anyhow::Result<EffectiveIdentity> {
+    let output = run(&[
+        "config",
+        "--null",
+        "--list",
+        "--show-scope",
+        "--show-origin",
+    ])?;
     if !output.status.success() {
         anyhow::bail!("git config --list failed: {}", stderr_of(&output));
     }

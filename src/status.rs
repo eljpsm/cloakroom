@@ -7,8 +7,6 @@
 //! `doctor` reuses the three helpers at the bottom, so both commands agree on
 //! what counts as cloakroom's own file and on when two values share a source.
 
-use std::path::Path;
-
 use crate::app::RunStatus;
 use crate::git::{self, ConfigEntry};
 use crate::paths::Layout;
@@ -22,10 +20,10 @@ pub(crate) struct Report {
 
 /// Issues, not failures: an incomplete or overridden identity is a true
 /// report of a real state, so it exits 1 rather than erroring out.
-pub(crate) fn report(cwd: &Path, layout: &Layout) -> anyhow::Result<Report> {
+pub(crate) fn report(layout: &Layout) -> anyhow::Result<Report> {
     let mut lines = Vec::new();
 
-    match git::git_dir(cwd)? {
+    match git::git_dir()? {
         Some(path) => lines.push(format!("git dir:    {}", path.display())),
         None => lines.push(
             "git dir:    none (not inside a git repository; showing the fall-through identity)"
@@ -33,7 +31,7 @@ pub(crate) fn report(cwd: &Path, layout: &Layout) -> anyhow::Result<Report> {
         ),
     }
 
-    let identity = git::effective_identity(cwd)?;
+    let identity = git::effective_identity()?;
     lines.push(match (&identity.name, &identity.email) {
         (Some(name), Some(email)) => format!("identity:   {} <{}>", name.value, email.value),
         (Some(name), None) => format!("identity:   {} (user.email is not set)", name.value),

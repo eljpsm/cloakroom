@@ -596,6 +596,25 @@ fn reports_work_in_a_bare_repository() {
     }
 }
 
+/// A worktree removed while a shell is still in it. Git's own message says what
+/// is missing.
+#[cfg(unix)]
+#[test]
+fn status_in_a_deleted_directory_says_so() {
+    let tree = TempTree::new("deleted-directory");
+    let gone = tree.home().join("gone");
+    std::fs::create_dir(&gone).unwrap();
+    let mut command = Command::new("sh");
+    command
+        .args(["-c", r#"rmdir "$PWD" && exec "$0" status"#])
+        .arg(env!("CARGO_BIN_EXE_cloakroom"))
+        .current_dir(&gone);
+    sandbox(&mut command, &tree);
+    let output = command.output().unwrap();
+    assert_eq!(code(&output), 2, "stdout: {}", stdout(&output));
+    assert!(stderr(&output).contains("current working directory"));
+}
+
 /// Git translates "not a git repository", so cloakroom has to ask for English.
 /// The stand-in speaks it only when told to.
 #[cfg(unix)]
