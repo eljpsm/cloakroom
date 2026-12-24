@@ -45,65 +45,48 @@ pub(crate) fn report(layout: &Layout) -> anyhow::Result<Report> {
         RunStatus::Clean
     };
 
-    match &identity.profile {
-        None => {
-            let source = identity.email.as_ref().or(identity.name.as_ref());
-            match source {
-                Some(entry) => lines.push(format!(
-                    "profile:    none (identity from {}, scope {})",
-                    origin_display(entry),
-                    entry.scope
-                )),
-                None => lines.push("profile:    none".to_owned()),
-            }
+    // A marker alone proves nothing. The values must come from the same
+    // generated file the marker did: git resolves each key independently, so a
+    // later scope can replace user.name while leaving the marker behind, and
+    // the identity would then be reported as cloakroom's when it is not.
+    let profile = identity.profile.as_ref();
+    let generated = profile.filter(|profile| is_generated_marker(profile, layout));
+    let mut supplied = true;
+    let mut sources = Vec::new();
+    for (label, entry) in [
+        ("name from: ", &identity.name),
+        ("email from:", &identity.email),
+    ] {
+        let entry = entry.as_ref();
+        if entry
+            .zip(generated)
+            .is_some_and(|(entry, profile)| same_origin(entry, profile))
+        {
+            continue;
         }
-        Some(profile) => {
-            // A marker alone proves nothing. The values must come from the
-            // same generated file the marker did: git resolves each key
-            // independently, so a later scope can replace user.name while
-            // leaving the marker behind, and the identity would then be
-            // reported as cloakroom's when it is not.
-            let marker_is_generated = is_generated_marker(profile, layout);
-            let name_matches = identity
-                .name
-                .as_ref()
-                .is_some_and(|name| marker_is_generated && same_origin(name, profile));
-            let email_matches = identity
-                .email
-                .as_ref()
-                .is_some_and(|email| marker_is_generated && same_origin(email, profile));
-            if name_matches && email_matches {
-                lines.push(format!(
-                    "profile:    {} (selected by cloakroom)",
-                    profile.value
-                ));
-            } else {
-                lines.push(format!(
-                    "profile:    {} selected, but the identity is overridden",
-                    profile.value
-                ));
-                if let Some(name) = &identity.name
-                    && !name_matches
-                {
-                    lines.push(format!(
-                        "name from:  {} (scope {})",
-                        origin_display(name),
-                        name.scope
-                    ));
-                }
-                if let Some(email) = &identity.email
-                    && !email_matches
-                {
-                    lines.push(format!(
-                        "email from: {} (scope {})",
-                        origin_display(email),
-                        email.scope
-                    ));
-                }
-                status = RunStatus::Issues;
-            }
+        supplied = false;
+        if let Some(entry) = entry {
+            sources.push(format!(
+                "{label} {} (scope {})",
+                origin_display(entry),
+                entry.scope
+            ));
         }
     }
+    lines.push(match profile {
+        None => "profile:    none".to_owned(),
+        Some(profile) if supplied => {
+            format!("profile:    {} (selected by cloakroom)", profile.value)
+        }
+        Some(profile) => {
+            status = RunStatus::Issues;
+            format!(
+                "profile:    {} selected, but the identity is overridden",
+                profile.value
+            )
+        }
+    });
+    lines.extend(sources);
 
     for line in git::recorded_instead(&identity)? {
         lines.push(format!("differs:    {line}"));

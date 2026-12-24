@@ -524,12 +524,22 @@ fn status_reports_a_foreign_identity_as_no_profile() {
         &["config", "--global", "user.email", "pat@global.example"],
     );
     let repo = repo(&tree, "elsewhere/app");
+    git(&tree, &repo, &["config", "user.name", "Pat Local"]);
 
     let output = cloakroom(&tree, &repo, &["status"]);
     assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
     let report = stdout(&output);
     assert!(report.contains("pat@global.example"), "report: {report}");
     assert!(report.contains("profile:    none"), "report: {report}");
+    // Each value names its own file.
+    assert!(
+        report.contains("name from:  .git/config"),
+        "report: {report}"
+    );
+    assert!(
+        report.contains(".gitconfig (scope global)"),
+        "report: {report}"
+    );
 }
 
 /// A hand-written cloakroom.profile with a matching identity beside it.
@@ -554,6 +564,18 @@ fn status_rejects_an_external_profile_marker() {
         &["config", "--global", "user.email", "pat@global.example"],
     );
     let repo = repo(&tree, "external-marker/app");
+
+    let output = cloakroom(&tree, &repo, &["status"]);
+    assert_eq!(code(&output), 1, "stdout: {}", stdout(&output));
+    assert!(stdout(&output).contains("identity is overridden"));
+}
+
+/// A marker with no name or email beside it must not read as selected.
+#[test]
+fn status_rejects_a_profile_marker_without_an_identity() {
+    let tree = TempTree::new("status-marker-only");
+    let repo = repo(&tree, "marker-only/app");
+    git(&tree, &repo, &["config", "cloakroom.profile", "work"]);
 
     let output = cloakroom(&tree, &repo, &["status"]);
     assert_eq!(code(&output), 1, "stdout: {}", stdout(&output));
