@@ -261,8 +261,14 @@ fn check_identity(
         doctor.issue("no user.email resolves in this repository; git will refuse to commit");
     }
 
+    let mut matches = identity.name.is_some() && identity.email.is_some();
+    for line in git::recorded_instead(&identity)? {
+        doctor.issue(line);
+        matches = false;
+    }
+
     let Some(marker) = &identity.profile else {
-        if identity.name.is_some() && identity.email.is_some() {
+        if matches {
             doctor
                 .ok("no cloakroom rule matches this repository; the identity comes from elsewhere");
         }
@@ -293,7 +299,6 @@ fn check_identity(
     // Value and origin both have to agree. A repository that sets user.name
     // to the same string the profile does is still an override, and saying so
     // is what makes the next surprise explicable.
-    let mut matches = true;
     if let Some(name) = &identity.name
         && (name.value != expected.name || !same_origin(name, marker))
     {
@@ -320,7 +325,7 @@ fn check_identity(
         ));
         matches = false;
     }
-    if matches && identity.name.is_some() && identity.email.is_some() {
+    if matches {
         doctor.ok("the identity in this repository matches cloakroom's rules");
     }
     Ok(())

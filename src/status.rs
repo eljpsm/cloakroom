@@ -105,6 +105,11 @@ pub(crate) fn report(layout: &Layout) -> anyhow::Result<Report> {
         }
     }
 
+    for line in git::recorded_instead(&identity)? {
+        lines.push(format!("differs:    {line}"));
+        status = RunStatus::Issues;
+    }
+
     Ok(Report { lines, status })
 }
 

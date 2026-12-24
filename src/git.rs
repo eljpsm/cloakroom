@@ -222,6 +222,35 @@ pub(crate) fn effective_identity() -> anyhow::Result<EffectiveIdentity> {
     parse_identity(&output.stdout)
 }
 
+/// What the next commit records where that is not user.name and user.email.
+/// GIT_AUTHOR_*, author.*, and their committer counterparts outrank those two,
+/// and git drops some characters, so only git can say.
+pub(crate) fn recorded_instead(identity: &EffectiveIdentity) -> anyhow::Result<Vec<String>> {
+    let mut lines = Vec::new();
+    let (Some(name), Some(email)) = (&identity.name, &identity.email) else {
+        return Ok(lines);
+    };
+    let expected = format!("{} <{}>", name.value, email.value);
+    for (role, variable) in [
+        ("author", "GIT_AUTHOR_IDENT"),
+        ("committer", "GIT_COMMITTER_IDENT"),
+    ] {
+        let output = run(&["var", variable])?;
+        if !output.status.success() {
+            anyhow::bail!("git var {variable} failed: {}", stderr_of(&output));
+        }
+        // The timestamp follows the last bracket.
+        let text = String::from_utf8_lossy(&output.stdout);
+        let recorded = text.rfind('>').map_or(&*text, |end| &text[..=end]);
+        if recorded != expected {
+            lines.push(format!(
+                "git records {role} {recorded}, not {expected} (git var {variable})"
+            ));
+        }
+    }
+    Ok(lines)
+}
+
 /// Split the `--null --list --show-scope --show-origin` stream.
 ///
 /// One record per entry, three NUL terminated fields:

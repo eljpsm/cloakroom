@@ -929,6 +929,31 @@ fn status_flags_an_override_on_a_selected_profile() {
     }
 }
 
+/// author.email and committer.email outrank user.email, so the commit does not
+/// get the profile's address even though every user.* value comes from it.
+#[test]
+fn reports_flag_an_identity_that_git_does_not_record() {
+    let tree = TempTree::new("recorded-instead");
+    tree.write_config(SAMPLE_ALL_USED);
+    cloakroom(&tree, &tree.home(), &["init"]);
+    let repo = repo(&tree, "src/work/app");
+    git(&tree, &repo, &["config", "author.email", "a@b.example"]);
+    git(&tree, &repo, &["config", "committer.email", "c@d.example"]);
+
+    for command in ["status", "doctor"] {
+        let output = cloakroom(&tree, &repo, &[command]);
+        let report = stdout(&output);
+        assert_eq!(code(&output), 1, "report: {report}");
+        for line in [
+            "git records author Pat Work <a@b.example>, not Pat Work <pat@work.example>",
+            "git records committer Pat Work <c@d.example>, not Pat Work <pat@work.example>",
+        ] {
+            assert!(report.contains(line), "report: {report}");
+        }
+        assert!(!report.contains("ok: the identity"), "report: {report}");
+    }
+}
+
 /// Why the marker exists. Two profiles share an email, so the identity alone
 /// cannot say which rule matched, and status still names b.
 #[test]
