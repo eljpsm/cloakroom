@@ -308,6 +308,72 @@ fn init_keeps_an_edited_config() {
     assert_eq!(tree.read_generated("root.gitconfig"), golden_root());
 }
 
+/// Init puts the include in ~/.config/git/config when there is no ~/.gitconfig.
+/// Git reads a later ~/.gitconfig after that one, so the include has to be there
+/// too, or a [user] there would win. The current directory has no say in either,
+/// so a broken repository must not stop init.
+#[test]
+fn init_adds_its_include_to_the_file_git_reads_last_and_from_anywhere() {
+    let tree = TempTree::new("init-anywhere");
+    let broken = repo(&tree, "broken");
+    std::fs::write(broken.join(".git/config"), "[broken").unwrap();
+    std::fs::create_dir_all(tree.home().join(".config/git")).unwrap();
+    std::fs::write(tree.home().join(".config/git/config"), "").unwrap();
+
+    let output = cloakroom(&tree, &broken, &["init"]);
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    assert!(stdout(&output).contains("added include.path"));
+
+    std::fs::write(tree.home().join(".gitconfig"), "").unwrap();
+    let output = cloakroom(&tree, &broken, &["init"]);
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    assert_eq!(global_include_paths(&tree), [INCLUDE_PATH]);
+
+    // An include reached through another file counts.
+    let shared = "[include]\n\tpath = .config/git/config\n";
+    std::fs::write(tree.home().join(".gitconfig"), shared).unwrap();
+    let output = cloakroom(&tree, &broken, &["init"]);
+    assert!(stdout(&output).contains("already includes"));
+}
+
+/// An exported GIT_DIR names a repository from any directory. An include in
+/// that repository's own config does not make up for a missing global one.
+#[test]
+fn init_does_not_count_an_include_from_an_exported_git_dir() {
+    let tree = TempTree::new("init-git-dir");
+    let repo = repo(&tree, "app");
+    git(&tree, &repo, &["config", "include.path", INCLUDE_PATH]);
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cloakroom"));
+    command.arg("init").current_dir(tree.home());
+    sandbox(&mut command, &tree);
+    let output = command.env("GIT_DIR", repo.join(".git")).output().unwrap();
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    assert_eq!(global_include_paths(&tree), [INCLUDE_PATH]);
+}
+
+/// config.toml is often a symlink into a dotfiles checkout. While its target is
+/// missing, init has to leave the link and the generated tree alone.
+#[cfg(unix)]
+#[test]
+fn init_keeps_a_dangling_config_symlink() {
+    let tree = TempTree::new("init-dangling");
+    tree.write_config(SAMPLE);
+    cloakroom(&tree, &tree.home(), &["init"]);
+    let config = tree.config_dir().join("config.toml");
+    std::fs::remove_file(&config).unwrap();
+    std::os::unix::fs::symlink(tree.home().join("dotfiles/config.toml"), &config).unwrap();
+
+    let output = cloakroom(&tree, &tree.home(), &["init"]);
+    assert_eq!(code(&output), 2, "stdout: {}", stdout(&output));
+    assert!(config.is_symlink());
+    assert_eq!(tree.read_generated("root.gitconfig"), golden_root());
+
+    // Doctor must not send the user back to init.
+    let output = cloakroom(&tree, &tree.home(), &["doctor"]);
+    assert!(stdout(&output).contains("failed to read"));
+}
+
 /// Byte-for-byte output, then a second run that reports only "unchanged".
 /// The second half is the real claim: apply is idempotent, so it can be run
 /// from a shell hook without rewriting files git may be reading.
@@ -804,6 +870,7 @@ fn apply_keeps_the_previous_root_when_an_object_write_fails() {
 
     let output = cloakroom(&tree, &tree.home(), &["apply"]);
     assert_eq!(code(&output), 2, "stdout: {}", stdout(&output));
+    assert!(stderr(&output).contains("cloakroom/generated"));
     assert_eq!(tree.read_generated("root.gitconfig"), root_before);
 }
 

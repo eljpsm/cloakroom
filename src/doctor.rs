@@ -74,7 +74,7 @@ pub(crate) fn report(cwd: &Path, layout: &Layout) -> anyhow::Result<Report> {
 /// depend on a trustworthy config are skipped otherwise.
 fn check_config(doctor: &mut Doctor, layout: &Layout) -> Option<Config> {
     let config_file = layout.config_file();
-    if !config_file.is_file() {
+    if config_file.symlink_metadata().is_err() {
         doctor.issue(format!(
             "no config at {}; run cloakroom init",
             config_file.display()

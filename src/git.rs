@@ -4,8 +4,8 @@
 //!
 //! That is the point of the whole design. A reimplementation of git's
 //! matching would drift from the git the user actually commits with, and the
-//! reports would be confidently wrong. Everything here asks the real git,
-//! from the current directory, with the user's real environment.
+//! reports would be confidently wrong. Everything here asks the real git, with
+//! the user's real environment.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -78,8 +78,13 @@ fn parse_version(text: &str) -> Option<(u32, u32)> {
     Some((major, minor))
 }
 
-/// Every include.path visible in the global scope, in order.
+/// Every include.path in the global gitconfig that init writes to, and in the
+/// files it includes, in order. Git may read another global file before that
+/// one, and an include there would lose to a [user] section here.
 ///
+/// `-C /` because the current directory may be gone. `--git-dir=/dev/null`
+/// because a repository, found there or named by an inherited GIT_DIR, may be
+/// broken or have includes of its own.
 /// `--path` makes git expand a leading `~`, so the results are comparable to
 /// real paths. `--null` keeps paths with spaces or newlines intact.
 /// `--get-all` exits 1 with empty output when the key is unset; that is
@@ -87,8 +92,12 @@ fn parse_version(text: &str) -> Option<(u32, u32)> {
 pub(crate) fn global_include_paths() -> anyhow::Result<Vec<String>> {
     let output = run(|command| {
         command.args([
+            "-C",
+            "/",
+            "--git-dir=/dev/null",
             "config",
             "--global",
+            "--includes",
             "--path",
             "--null",
             "--get-all",
@@ -136,12 +145,22 @@ fn same_target(left: &Path, right: &Path) -> bool {
     }
 }
 
-/// Append one include.path to the global gitconfig. `--add`, never
+/// Add one include.path to the global gitconfig. `--add`, never
 /// `--replace-all`: any other include.path there belongs to the user. This is
-/// the only write cloakroom makes outside its own directory.
+/// the only write cloakroom makes outside its own directory. Run outside any
+/// repository, like `global_include_paths`.
 pub(crate) fn add_global_include(path: &str) -> anyhow::Result<()> {
     let output = run(|command| {
-        command.args(["config", "--global", "--add", "include.path", path]);
+        command.args([
+            "-C",
+            "/",
+            "--git-dir=/dev/null",
+            "config",
+            "--global",
+            "--add",
+            "include.path",
+            path,
+        ]);
     })?;
     if !output.status.success() {
         anyhow::bail!(

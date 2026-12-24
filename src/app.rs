@@ -4,6 +4,8 @@
 use std::collections::BTreeSet;
 use std::process::ExitCode;
 
+use anyhow::Context;
+
 use crate::cli::{Cli, Command};
 use crate::config::{self, Config};
 use crate::file_io::{self, WriteOutcome};
@@ -89,10 +91,13 @@ const STARTER_CONFIG: &str = "\
 /// second include, so it is safe to tell a user to run it again.
 fn init() -> anyhow::Result<RunStatus> {
     let layout = Layout::from_env()?;
-    std::fs::create_dir_all(layout.objects_dir())?;
+    std::fs::create_dir_all(&layout.config_dir)
+        .with_context(|| format!("failed to create {}", layout.config_dir.display()))?;
 
+    // Not is_file(), which is false for a symlink into a dotfiles checkout that
+    // is away right now. The starter would replace the link.
     let config_file = layout.config_file();
-    if config_file.is_file() {
+    if config_file.symlink_metadata().is_ok() {
         println!("kept existing {}", config_file.display());
     } else {
         file_io::write_atomic(&config_file, STARTER_CONFIG)?;
@@ -122,7 +127,7 @@ fn init() -> anyhow::Result<RunStatus> {
 fn apply() -> anyhow::Result<RunStatus> {
     let layout = Layout::from_env()?;
     let config_file = layout.config_file();
-    if !config_file.is_file() {
+    if config_file.symlink_metadata().is_err() {
         anyhow::bail!("no config at {}; run cloakroom init", config_file.display());
     }
     apply_with(&layout)
@@ -145,7 +150,8 @@ fn apply_with(layout: &Layout) -> anyhow::Result<RunStatus> {
     if config.uses_remote_rules() {
         ensure_remote_rule_support(crate::git::remote_rule_support()?)?;
     }
-    write_generated(layout, &config)?;
+    write_generated(layout, &config)
+        .with_context(|| format!("failed to write {}", layout.generated_dir().display()))?;
     Ok(RunStatus::Clean)
 }
 
