@@ -68,7 +68,7 @@ impl TempTree {
     }
 }
 
-/// Point HOME and XDG_CONFIG_HOME into the tree and silence the system
+/// Point HOME into the tree, unset XDG_CONFIG_HOME, and silence the system
 /// scope, for the cloakroom binary and every git helper alike.
 ///
 /// Every inherited GIT_ variable is removed. Git sets GIT_DIR for the hooks it
@@ -85,7 +85,7 @@ fn sandbox(command: &mut Command, tree: &TempTree) {
     }
     command
         .env("HOME", tree.home())
-        .env("XDG_CONFIG_HOME", tree.home().join(".config"))
+        .env_remove("XDG_CONFIG_HOME")
         .env("GIT_CONFIG_NOSYSTEM", "1");
 }
 
@@ -222,15 +222,8 @@ fn golden_root() -> String {
     )
 }
 
-/// Absolute, not `~/...`: the sandbox sets XDG_CONFIG_HOME, and cloakroom
-/// writes an absolute include in that case because git does not expand XDG
-/// variables in include paths.
-fn expected_include_path(tree: &TempTree) -> String {
-    format!(
-        "{}/generated/root.gitconfig",
-        tree.config_dir().to_str().unwrap()
-    )
-}
+/// What init writes in the default layout.
+const INCLUDE_PATH: &str = "~/.config/cloakroom/generated/root.gitconfig";
 
 fn global_include_paths(tree: &TempTree) -> Vec<String> {
     let mut command = Command::new("git");
@@ -260,13 +253,13 @@ fn init_creates_the_tree_and_exactly_one_managed_include() {
     assert!(tree.config_dir().join("config.toml").is_file());
     assert!(tree.config_dir().join("generated/root.gitconfig").is_file());
     assert!(tree.config_dir().join("generated/objects").is_dir());
-    assert_eq!(global_include_paths(&tree), [expected_include_path(&tree)]);
+    assert_eq!(global_include_paths(&tree), [INCLUDE_PATH]);
 
     // Re-running must not add a second include or rewrite the config.
     let before = std::fs::read_to_string(tree.config_dir().join("config.toml")).unwrap();
     let output = cloakroom(&tree, &tree.home(), &["init"]);
     assert_eq!(code(&output), 0);
-    assert_eq!(global_include_paths(&tree), [expected_include_path(&tree)]);
+    assert_eq!(global_include_paths(&tree), [INCLUDE_PATH]);
     let after = std::fs::read_to_string(tree.config_dir().join("config.toml")).unwrap();
     assert_eq!(before, after);
 }
@@ -871,10 +864,7 @@ fn reports_survive_a_valueless_key_in_the_gitconfig() {
     // is replaced by hand. The include init added goes back in with it.
     std::fs::write(
         tree.home().join(".gitconfig"),
-        format!(
-            "[pull]\n\trebase\n[include]\n\tpath = {}\n",
-            expected_include_path(&tree)
-        ),
+        format!("[pull]\n\trebase\n[include]\n\tpath = {INCLUDE_PATH}\n"),
     )
     .unwrap();
 
@@ -935,13 +925,7 @@ fn equivalent_include_targets_are_not_duplicated() {
     git(
         &tree,
         &tree.home(),
-        &[
-            "config",
-            "--global",
-            "--add",
-            "include.path",
-            &expected_include_path(&tree),
-        ],
+        &["config", "--global", "--add", "include.path", INCLUDE_PATH],
     );
     let output = cloakroom(&tree, &tree.home(), &["doctor"]);
     assert_eq!(code(&output), 1, "stdout: {}", stdout(&output));
