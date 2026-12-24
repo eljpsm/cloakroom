@@ -78,12 +78,13 @@ fn parse_version(text: &str) -> Option<(u32, u32)> {
     Some((major, minor))
 }
 
-/// Every include.path git reads outside a repository, in order.
+/// Every include.path in the global gitconfig that init writes to, and in the
+/// files it includes, in order. Git may read another global file before that
+/// one, and an include there would lose to a [user] section here.
 ///
 /// `-C /` because the current directory may be gone. `--git-dir=/dev/null`
 /// because a repository, found there or named by an inherited GIT_DIR, may be
-/// broken or have includes of its own. Not `--global`, which reads one file and
-/// follows no includes.
+/// broken or have includes of its own.
 /// `--path` makes git expand a leading `~`, so the results are comparable to
 /// real paths. `--null` keeps paths with spaces or newlines intact.
 /// `--get-all` exits 1 with empty output when the key is unset; that is
@@ -95,6 +96,8 @@ pub(crate) fn global_include_paths() -> anyhow::Result<Vec<String>> {
             "/",
             "--git-dir=/dev/null",
             "config",
+            "--global",
+            "--includes",
             "--path",
             "--null",
             "--get-all",

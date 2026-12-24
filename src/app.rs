@@ -127,7 +127,7 @@ fn init() -> anyhow::Result<RunStatus> {
 fn apply() -> anyhow::Result<RunStatus> {
     let layout = Layout::from_env()?;
     let config_file = layout.config_file();
-    if !config_file.is_file() {
+    if config_file.symlink_metadata().is_err() {
         anyhow::bail!("no config at {}; run cloakroom init", config_file.display());
     }
     apply_with(&layout)

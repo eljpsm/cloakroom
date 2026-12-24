@@ -308,11 +308,12 @@ fn init_keeps_an_edited_config() {
     assert_eq!(tree.read_generated("root.gitconfig"), golden_root());
 }
 
-/// Init puts the include in ~/.config/git/config when there is no ~/.gitconfig,
-/// and git still reads it from there once there is one. The current directory
-/// has no say in either, so a broken repository must not stop init.
+/// Init puts the include in ~/.config/git/config when there is no ~/.gitconfig.
+/// Git reads a later ~/.gitconfig after that one, so the include has to be there
+/// too, or a [user] there would win. The current directory has no say in either,
+/// so a broken repository must not stop init.
 #[test]
-fn init_finds_its_include_in_every_global_file_and_from_anywhere() {
+fn init_adds_its_include_to_the_file_git_reads_last_and_from_anywhere() {
     let tree = TempTree::new("init-anywhere");
     let broken = repo(&tree, "broken");
     std::fs::write(broken.join(".git/config"), "[broken").unwrap();
@@ -326,6 +327,12 @@ fn init_finds_its_include_in_every_global_file_and_from_anywhere() {
     std::fs::write(tree.home().join(".gitconfig"), "").unwrap();
     let output = cloakroom(&tree, &broken, &["init"]);
     assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    assert_eq!(global_include_paths(&tree), [INCLUDE_PATH]);
+
+    // An include reached through another file counts.
+    let shared = "[include]\n\tpath = .config/git/config\n";
+    std::fs::write(tree.home().join(".gitconfig"), shared).unwrap();
+    let output = cloakroom(&tree, &broken, &["init"]);
     assert!(stdout(&output).contains("already includes"));
 }
 
@@ -361,6 +368,10 @@ fn init_keeps_a_dangling_config_symlink() {
     assert_eq!(code(&output), 2, "stdout: {}", stdout(&output));
     assert!(config.is_symlink());
     assert_eq!(tree.read_generated("root.gitconfig"), golden_root());
+
+    // Doctor must not send the user back to init.
+    let output = cloakroom(&tree, &tree.home(), &["doctor"]);
+    assert!(stdout(&output).contains("failed to read"));
 }
 
 /// Byte-for-byte output, then a second run that reports only "unchanged".
