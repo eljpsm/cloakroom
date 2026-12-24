@@ -135,7 +135,7 @@ pub(crate) fn equivalent_global_include_count(target: &Path) -> anyhow::Result<u
 /// spelling of the same file does not read as a second, unrelated include.
 /// Paths that cannot be resolved fall back to string equality, which is the
 /// conservative answer: two files that do not exist are not known to be one.
-fn same_target(left: &Path, right: &Path) -> bool {
+pub(crate) fn same_target(left: &Path, right: &Path) -> bool {
     if left == right {
         return true;
     }

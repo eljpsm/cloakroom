@@ -97,27 +97,28 @@ fn init() -> anyhow::Result<RunStatus> {
     // Not is_file(), which is false for a symlink into a dotfiles checkout that
     // is away right now. The starter would replace the link.
     let config_file = layout.config_file();
-    if config_file.symlink_metadata().is_ok() {
-        println!("kept existing {}", config_file.display());
+    let config_line = if config_file.symlink_metadata().is_ok() {
+        format!("kept existing {}", config_file.display())
     } else {
         file_io::write_atomic(&config_file, STARTER_CONFIG)?;
-        println!("wrote {}", config_file.display());
-    }
+        format!("wrote {}", config_file.display())
+    };
 
     // Generate before touching the global gitconfig, so a broken existing
     // config stops init early.
-    let status = apply_with(&layout)?;
-    if status != RunStatus::Clean {
-        return Ok(status);
-    }
+    let Some(generated) = apply_with(&layout)? else {
+        return Ok(RunStatus::Failure);
+    };
 
     let include = &layout.include_path;
-    if crate::git::equivalent_global_include_count(&layout.root_gitconfig())? > 0 {
-        println!("global gitconfig already includes {include}");
+    let count = crate::git::equivalent_global_include_count(&layout.root_gitconfig())?;
+    let include_line = if count > 0 {
+        format!("global gitconfig already includes {include}")
     } else {
         crate::git::add_global_include(include)?;
-        println!("added include.path {include} to the global gitconfig");
-    }
+        format!("added include.path {include} to the global gitconfig")
+    };
+    println!("{config_line}\n{generated}\n{include_line}");
     Ok(RunStatus::Clean)
 }
 
@@ -130,13 +131,19 @@ fn apply() -> anyhow::Result<RunStatus> {
     if config_file.symlink_metadata().is_err() {
         anyhow::bail!("no config at {}; run cloakroom init", config_file.display());
     }
-    apply_with(&layout)
+    let Some(generated) = apply_with(&layout)? else {
+        return Ok(RunStatus::Failure);
+    };
+    println!("{generated}");
+    Ok(RunStatus::Clean)
 }
 
-/// The body shared by `apply` and `init`. Validation findings go to stderr
-/// and end the run at `Failure`: the config is the user's to fix, and writing
-/// a partial tree from it would leave git reading something nobody asked for.
-fn apply_with(layout: &Layout) -> anyhow::Result<RunStatus> {
+/// The body shared by `apply` and `init`. Returns what changed, for the caller
+/// to print once nothing is left to write, so a reader that closes the pipe
+/// early cannot stop the run half way. Validation findings go to stderr and
+/// return None: the config is the user's to fix, and writing a partial tree
+/// from it would leave git reading something nobody asked for.
+fn apply_with(layout: &Layout) -> anyhow::Result<Option<String>> {
     let config = config::load(&layout.config_file())?;
     let config = match config::validate(config) {
         Ok(config) => config,
@@ -144,15 +151,15 @@ fn apply_with(layout: &Layout) -> anyhow::Result<RunStatus> {
             for finding in &findings {
                 eprintln!("cloakroom: {finding}");
             }
-            return Ok(RunStatus::Failure);
+            return Ok(None);
         }
     };
     if config.uses_remote_rules() {
         ensure_remote_rule_support(crate::git::remote_rule_support()?)?;
     }
-    write_generated(layout, &config)
+    let changes = write_generated(layout, &config)
         .with_context(|| format!("failed to write {}", layout.generated_dir().display()))?;
-    Ok(RunStatus::Clean)
+    Ok(Some(changes))
 }
 
 /// Remote rules compile to `hasconfig` conditions. Git treats a condition it
@@ -175,33 +182,30 @@ fn ensure_remote_rule_support(support: crate::git::RemoteRuleSupport) -> anyhow:
 /// Objects first, then the root that points at them, then pruning of what the
 /// root no longer names. Git may read these files at any moment, and at every
 /// point in this sequence every path the root names exists. A failure part
-/// way leaves the previous root intact and some unreferenced objects behind,
-/// which the next apply prunes and doctor reports meanwhile.
-fn write_generated(layout: &Layout, config: &Config) -> anyhow::Result<()> {
+/// way leaves the previous root in place. The next apply finishes the job and
+/// doctor reports it meanwhile.
+fn write_generated(layout: &Layout, config: &Config) -> anyhow::Result<String> {
     let compiled = crate::render::compile(config);
     std::fs::create_dir_all(layout.objects_dir())?;
-    for (digest, contents) in &compiled.objects {
-        report_write(
-            file_io::write_atomic(&layout.object_gitconfig(digest), contents)?,
-            format!("generated/objects/{digest}.gitconfig"),
-        );
+    let mut lines = Vec::new();
+    for (profile, contents) in &compiled.objects {
+        if file_io::write_atomic(&layout.object_gitconfig(profile), contents)?
+            == WriteOutcome::Wrote
+        {
+            lines.push(format!("wrote generated/objects/{profile}.gitconfig"));
+        }
     }
-    report_write(
-        file_io::write_atomic(&layout.root_gitconfig(), &compiled.root)?,
-        "generated/root.gitconfig".to_owned(),
-    );
+    if file_io::write_atomic(&layout.root_gitconfig(), &compiled.root)? == WriteOutcome::Wrote {
+        lines.push("wrote generated/root.gitconfig".to_owned());
+    }
     let keep: BTreeSet<String> = compiled.objects.keys().cloned().collect();
     for name in file_io::prune_objects(&layout.objects_dir(), &keep)? {
-        println!("removed generated/objects/{name}");
+        lines.push(format!("removed generated/objects/{name}"));
     }
-    Ok(())
-}
-
-fn report_write(outcome: WriteOutcome, name: String) {
-    match outcome {
-        WriteOutcome::Wrote => println!("wrote {name}"),
-        WriteOutcome::Unchanged => println!("unchanged {name}"),
+    if lines.is_empty() {
+        lines.push("generated files unchanged".to_owned());
     }
+    Ok(lines.join("\n"))
 }
 
 /// Print the identity report for the current directory. The report decides

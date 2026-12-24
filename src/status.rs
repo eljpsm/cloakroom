@@ -117,31 +117,18 @@ pub(crate) fn same_origin(left: &ConfigEntry, right: &ConfigEntry) -> bool {
     left.scope == right.scope && left.origin == right.origin
 }
 
-/// Whether this value came from a file cloakroom generated: directly inside
-/// objects/, named `<64 hex>.gitconfig`.
+/// Whether this value came from the file cloakroom generated for the profile it
+/// names.
 ///
 /// `cloakroom.profile` is an ordinary config key that anyone can set. Trusting
 /// it on sight would let a hand-written gitconfig claim to be a profile, so
-/// reports check where it came from instead of what it says. Both paths are
-/// canonicalized, so a symlinked config directory still matches.
+/// reports check where it came from instead of what it says.
 pub(crate) fn is_generated_marker(entry: &ConfigEntry, layout: &Layout) -> bool {
-    let Some(origin) = entry.origin.as_deref() else {
-        return false;
-    };
-    let Ok(origin) = std::fs::canonicalize(origin) else {
-        return false;
-    };
-    let Ok(objects) = std::fs::canonicalize(layout.objects_dir()) else {
-        return false;
-    };
-    origin.parent() == Some(objects.as_path())
-        && origin
-            .file_name()
-            .and_then(|name| name.to_str())
-            .and_then(|name| name.strip_suffix(".gitconfig"))
-            .is_some_and(|digest| {
-                digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
-            })
+    let object = layout.object_gitconfig(&entry.value);
+    entry
+        .origin
+        .as_deref()
+        .is_some_and(|origin| git::same_target(origin, &object))
 }
 
 /// A printable source. Values set on the command line or read from a blob

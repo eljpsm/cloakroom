@@ -41,7 +41,7 @@ pub(crate) fn write_atomic(path: &Path, contents: &str) -> io::Result<WriteOutco
     Ok(WriteOutcome::Wrote)
 }
 
-/// Remove object gitconfigs whose digest is no longer in the manifest. Only
+/// Remove object gitconfigs whose profile is no longer in the manifest. Only
 /// `*.gitconfig` files are touched; anything else in the directory is not
 /// cloakroom's to delete. Returns the removed file names, sorted.
 ///

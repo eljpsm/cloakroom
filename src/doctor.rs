@@ -162,11 +162,11 @@ fn check_generated(doctor: &mut Doctor, layout: &Layout, config: &Config) {
         "generated/root.gitconfig".to_owned(),
         &compiled.root,
     );
-    for (digest, contents) in &compiled.objects {
+    for (profile, contents) in &compiled.objects {
         check_file(
             doctor,
-            &layout.object_gitconfig(digest),
-            format!("generated/objects/{digest}.gitconfig"),
+            &layout.object_gitconfig(profile),
+            format!("generated/objects/{profile}.gitconfig"),
             contents,
         );
     }
@@ -179,10 +179,10 @@ fn check_generated(doctor: &mut Doctor, layout: &Layout, config: &Config) {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
-            let Some(digest) = name.strip_suffix(".gitconfig") else {
+            let Some(profile) = name.strip_suffix(".gitconfig") else {
                 continue;
             };
-            if !compiled.objects.contains_key(digest) {
+            if !compiled.objects.contains_key(profile) {
                 doctor.issue(format!(
                     "generated/objects/{name} is not in the current manifest; run cloakroom apply"
                 ));
