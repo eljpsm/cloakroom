@@ -68,21 +68,24 @@ impl TempTree {
     }
 }
 
-/// Point HOME and XDG_CONFIG_HOME into the tree and silence the system
+/// Point HOME into the tree, unset XDG_CONFIG_HOME, and silence the system
 /// scope, for the cloakroom binary and every git helper alike.
 ///
-/// All five settings matter. GIT_CONFIG_GLOBAL and GIT_CONFIG_SYSTEM are
-/// removed because they would override HOME and pull in the developer's real
-/// files. GIT_CONFIG_NOSYSTEM drops /etc/gitconfig, which on some machines
-/// sets an identity and would make "no identity resolves" tests pass or fail
-/// by accident. Anything that runs git without this is reading the real
-/// environment.
+/// Every inherited GIT_ variable is removed. Git sets GIT_DIR for the hooks it
+/// runs from a linked worktree, so under the pre-push hook these tests would
+/// otherwise write into the developer's own repository. GIT_CONFIG_NOSYSTEM
+/// drops /etc/gitconfig, which on some machines sets an identity and would make
+/// "no identity resolves" tests pass or fail by accident. Anything that runs
+/// git without this is reading the real environment.
 fn sandbox(command: &mut Command, tree: &TempTree) {
+    for (key, _) in std::env::vars_os() {
+        if key.as_encoded_bytes().starts_with(b"GIT_") {
+            command.env_remove(key);
+        }
+    }
     command
-        .env_remove("GIT_CONFIG_GLOBAL")
-        .env_remove("GIT_CONFIG_SYSTEM")
         .env("HOME", tree.home())
-        .env("XDG_CONFIG_HOME", tree.home().join(".config"))
+        .env_remove("XDG_CONFIG_HOME")
         .env("GIT_CONFIG_NOSYSTEM", "1");
 }
 
@@ -91,6 +94,22 @@ fn sandbox(command: &mut Command, tree: &TempTree) {
 fn cloakroom(tree: &TempTree, cwd: &Path, args: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_cloakroom"));
     command.args(args).current_dir(cwd);
+    sandbox(&mut command, tree);
+    command.output().unwrap()
+}
+
+/// Run the binary with a shell script as the only git on PATH, to stand in for
+/// a git that is not installed here.
+#[cfg(unix)]
+fn cloakroom_with_git(tree: &TempTree, script: &str, args: &[&str]) -> Output {
+    // A child makes the copy that runs. A file this process wrote itself can
+    // be busy while another test forks.
+    let (source, git) = (tree.home().join("script"), tree.home().join("git"));
+    std::fs::write(&source, format!("#!/bin/sh\n{script}\n")).unwrap();
+    let installed = Command::new("install").args([&source, &git]).status();
+    assert!(installed.unwrap().success());
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cloakroom"));
+    command.args(args).env("PATH", tree.home());
     sandbox(&mut command, tree);
     command.output().unwrap()
 }
@@ -123,20 +142,9 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-/// hasconfig includeIf conditions arrived in git 2.36. Tests that need them
-/// skip rather than fail on an older git; path rules are the only thing
-/// cloakroom promises everywhere.
-fn git_supports_hasconfig() -> bool {
-    let output = Command::new("git").arg("version").output().unwrap();
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut parts = text.trim().rsplit(' ').next().unwrap_or("0.0").split('.');
-    let major: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
-    let minor: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
-    (major, minor) >= (2, 36)
-}
-
 /// The standard fixture: two profiles, one of them unused, and both kinds of
-/// rule pointing at the other. The unused profile makes pruning testable.
+/// rule pointing at the other. The unused profile makes pruning testable. The
+/// remote rule needs git 2.36.
 const SAMPLE: &str = r#"[profiles.personal]
 name = "Pat Personal"
 email = "pat@example.com"
@@ -219,15 +227,8 @@ fn golden_root() -> String {
     )
 }
 
-/// Absolute, not `~/...`: the sandbox sets XDG_CONFIG_HOME, and cloakroom
-/// writes an absolute include in that case because git does not expand XDG
-/// variables in include paths.
-fn expected_include_path(tree: &TempTree) -> String {
-    format!(
-        "{}/generated/root.gitconfig",
-        tree.config_dir().to_str().unwrap()
-    )
-}
+/// What init writes in the default layout.
+const INCLUDE_PATH: &str = "~/.config/cloakroom/generated/root.gitconfig";
 
 fn global_include_paths(tree: &TempTree) -> Vec<String> {
     let mut command = Command::new("git");
@@ -251,21 +252,48 @@ fn repo(tree: &TempTree, relative: &str) -> PathBuf {
 #[test]
 fn init_creates_the_tree_and_exactly_one_managed_include() {
     let tree = TempTree::new("init");
+    // The user's own include has to survive.
+    git(
+        &tree,
+        &tree.home(),
+        &["config", "--global", "include.path", "~/own.gitconfig"],
+    );
     let output = cloakroom(&tree, &tree.home(), &["init"]);
     assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
 
     assert!(tree.config_dir().join("config.toml").is_file());
     assert!(tree.config_dir().join("generated/root.gitconfig").is_file());
     assert!(tree.config_dir().join("generated/objects").is_dir());
-    assert_eq!(global_include_paths(&tree), [expected_include_path(&tree)]);
+    assert_eq!(
+        global_include_paths(&tree),
+        ["~/own.gitconfig", INCLUDE_PATH]
+    );
 
     // Re-running must not add a second include or rewrite the config.
     let before = std::fs::read_to_string(tree.config_dir().join("config.toml")).unwrap();
     let output = cloakroom(&tree, &tree.home(), &["init"]);
     assert_eq!(code(&output), 0);
-    assert_eq!(global_include_paths(&tree), [expected_include_path(&tree)]);
+    assert_eq!(
+        global_include_paths(&tree),
+        ["~/own.gitconfig", INCLUDE_PATH]
+    );
     let after = std::fs::read_to_string(tree.config_dir().join("config.toml")).unwrap();
     assert_eq!(before, after);
+}
+
+/// Git never expands XDG_CONFIG_HOME in an include, so the path is absolute.
+#[test]
+fn init_follows_xdg_config_home() {
+    let tree = TempTree::new("init-xdg");
+    let xdg = tree.home().join("xdg");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cloakroom"));
+    command.arg("init");
+    sandbox(&mut command, &tree);
+    let output = command.env("XDG_CONFIG_HOME", &xdg).output().unwrap();
+    assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    let root = xdg.join("cloakroom/generated/root.gitconfig");
+    assert!(root.is_file());
+    assert_eq!(global_include_paths(&tree), [root.to_str().unwrap()]);
 }
 
 #[test]
@@ -359,6 +387,26 @@ fn apply_requires_a_config() {
     assert!(stderr(&output).contains("run cloakroom init"));
 }
 
+/// An old git reads `hasconfig` as false, so remote rules would silently never
+/// match. A version that does not parse is refused as well.
+#[cfg(unix)]
+#[test]
+fn apply_refuses_remote_rules_on_an_old_git() {
+    for (config, version, expected) in [
+        (SAMPLE, "2.35.0", 2),
+        (SAMPLE, "unknown", 2),
+        (SAMPLE, "2.36.0", 0),
+        (SAMPLE_ALL_USED, "2.35.0", 0),
+    ] {
+        let tree = TempTree::new("old-git");
+        tree.write_config(config);
+        let script = format!("echo git version {version}");
+        let output = cloakroom_with_git(&tree, &script, &["apply"]);
+        assert_eq!(code(&output), expected, "stderr: {}", stderr(&output));
+        assert_eq!(stderr(&output).contains("2.36"), expected == 2);
+    }
+}
+
 /// Init compiles before it touches the global gitconfig. A config that does
 /// not validate must leave git exactly as it was, with no include pointing at
 /// a root that was never written.
@@ -394,9 +442,6 @@ fn status_names_the_profile_for_a_gitdir_match() {
 /// select the profile.
 #[test]
 fn status_names_the_profile_for_a_remote_match() {
-    if !git_supports_hasconfig() {
-        return;
-    }
     let tree = TempTree::new("status-remote");
     tree.write_config(SAMPLE);
     cloakroom(&tree, &tree.home(), &["init"]);
@@ -632,6 +677,7 @@ fn doctor_flags_a_local_identity_override() {
         report.contains("cloakroom profile work sets \"pat@work.example\""),
         "report: {report}"
     );
+    assert!(!report.contains("ok: the identity"), "report: {report}");
 }
 
 #[test]
@@ -761,21 +807,29 @@ fn apply_keeps_the_previous_root_when_an_object_write_fails() {
     assert_eq!(tree.read_generated("root.gitconfig"), root_before);
 }
 
+/// Global scope, like the profile itself, so only the origin differs.
 #[test]
-fn status_flags_a_name_override_on_a_selected_profile() {
-    let tree = TempTree::new("status-name-override");
-    tree.write_config(SAMPLE_ALL_USED);
-    cloakroom(&tree, &tree.home(), &["init"]);
-    let repo = repo(&tree, "src/work/app");
-    git(&tree, &repo, &["config", "user.name", "Different Name"]);
+fn status_flags_an_override_on_a_selected_profile() {
+    for (key, value, shown, absent) in [
+        ("user.name", "Different Name", "name from:", "email from:"),
+        ("user.email", "a@b.example", "email from:", "name from:"),
+    ] {
+        let tree = TempTree::new("status-override");
+        tree.write_config(SAMPLE_ALL_USED);
+        cloakroom(&tree, &tree.home(), &["init"]);
+        let repo = repo(&tree, "src/work/app");
+        git(&tree, &repo, &["config", "--global", key, value]);
 
-    let output = cloakroom(&tree, &repo, &["status"]);
-    assert_eq!(code(&output), 1, "stdout: {}", stdout(&output));
-    assert!(
-        stdout(&output).contains("work selected, but the identity is overridden"),
-        "stdout: {}",
-        stdout(&output)
-    );
+        let output = cloakroom(&tree, &repo, &["status"]);
+        let report = stdout(&output);
+        assert_eq!(code(&output), 1, "report: {report}");
+        assert!(
+            report.contains("work selected, but the identity is overridden"),
+            "report: {report}"
+        );
+        assert!(report.contains(shown), "report: {report}");
+        assert!(!report.contains(absent), "report: {report}");
+    }
 }
 
 /// Why the marker exists. Two profiles share an email, so the identity alone
@@ -868,10 +922,7 @@ fn reports_survive_a_valueless_key_in_the_gitconfig() {
     // is replaced by hand. The include init added goes back in with it.
     std::fs::write(
         tree.home().join(".gitconfig"),
-        format!(
-            "[pull]\n\trebase\n[include]\n\tpath = {}\n",
-            expected_include_path(&tree)
-        ),
+        format!("[pull]\n\trebase\n[include]\n\tpath = {INCLUDE_PATH}\n"),
     )
     .unwrap();
 
@@ -932,13 +983,7 @@ fn equivalent_include_targets_are_not_duplicated() {
     git(
         &tree,
         &tree.home(),
-        &[
-            "config",
-            "--global",
-            "--add",
-            "include.path",
-            &expected_include_path(&tree),
-        ],
+        &["config", "--global", "--add", "include.path", INCLUDE_PATH],
     );
     let output = cloakroom(&tree, &tree.home(), &["doctor"]);
     assert_eq!(code(&output), 1, "stdout: {}", stdout(&output));
