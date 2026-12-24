@@ -306,6 +306,20 @@ fn init_adds_its_include_to_the_file_git_reads_last_and_from_anywhere() {
     assert!(stdout(&output).contains("already includes"));
 }
 
+/// As in `cloakroom init | grep -q kept`, where the reader leaves early. Every
+/// write has to be done before the first print.
+#[test]
+fn init_finishes_when_nobody_reads_its_output() {
+    let tree = TempTree::new("init-closed-pipe");
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cloakroom"));
+    command.arg("init").current_dir(tree.home()).stdout(writer);
+    sandbox(&mut command, &tree);
+    command.output().unwrap();
+    assert_eq!(global_include_paths(&tree), [INCLUDE_PATH]);
+}
+
 /// An exported GIT_DIR names a repository from any directory. An include in
 /// that repository's own config does not make up for a missing global one.
 #[test]
