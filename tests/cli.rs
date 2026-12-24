@@ -71,16 +71,19 @@ impl TempTree {
 /// Point HOME and XDG_CONFIG_HOME into the tree and silence the system
 /// scope, for the cloakroom binary and every git helper alike.
 ///
-/// All five settings matter. GIT_CONFIG_GLOBAL and GIT_CONFIG_SYSTEM are
-/// removed because they would override HOME and pull in the developer's real
-/// files. GIT_CONFIG_NOSYSTEM drops /etc/gitconfig, which on some machines
-/// sets an identity and would make "no identity resolves" tests pass or fail
-/// by accident. Anything that runs git without this is reading the real
-/// environment.
+/// Every inherited GIT_ variable is removed. Git sets GIT_DIR for the hooks it
+/// runs from a linked worktree, so under the pre-push hook these tests would
+/// otherwise write into the developer's own repository. GIT_CONFIG_NOSYSTEM
+/// drops /etc/gitconfig, which on some machines sets an identity and would make
+/// "no identity resolves" tests pass or fail by accident. Anything that runs
+/// git without this is reading the real environment.
 fn sandbox(command: &mut Command, tree: &TempTree) {
+    for (key, _) in std::env::vars_os() {
+        if key.as_encoded_bytes().starts_with(b"GIT_") {
+            command.env_remove(key);
+        }
+    }
     command
-        .env_remove("GIT_CONFIG_GLOBAL")
-        .env_remove("GIT_CONFIG_SYSTEM")
         .env("HOME", tree.home())
         .env("XDG_CONFIG_HOME", tree.home().join(".config"))
         .env("GIT_CONFIG_NOSYSTEM", "1");
