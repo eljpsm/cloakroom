@@ -577,6 +577,25 @@ fn status_outside_a_repository_still_reports() {
     assert!(report.contains("repository: none"), "report: {report}");
 }
 
+/// Git translates "not a git repository", so cloakroom has to ask for English.
+/// The stand-in speaks it only when told to.
+#[cfg(unix)]
+#[test]
+fn status_recognizes_no_repository_in_any_language() {
+    let tree = TempTree::new("status-language");
+    let script = r#"case "$LC_ALL $*" in
+*config*) ;;
+C\ *) echo "fatal: not a git repository" >&2; exit 128 ;;
+*) echo "Schwerwiegend: Kein Git-Repository" >&2; exit 128 ;;
+esac"#;
+    let output = cloakroom_with_git(&tree, script, &["status"]);
+    assert!(
+        stdout(&output).contains("repository: none"),
+        "stderr: {}",
+        stderr(&output)
+    );
+}
+
 #[test]
 fn doctor_is_clean_on_a_healthy_tree() {
     let tree = TempTree::new("doctor-clean");

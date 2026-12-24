@@ -17,6 +17,8 @@ use anyhow::Context;
 /// caller decides what its own nonzero status means.
 fn run(configure: impl FnOnce(&mut Command)) -> anyhow::Result<Output> {
     let mut command = Command::new("git");
+    // Git translates its messages, and `repo_toplevel` matches one of them.
+    command.env("LC_ALL", "C");
     configure(&mut command);
     command
         .output()
