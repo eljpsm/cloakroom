@@ -69,8 +69,8 @@ impl Layout {
         self.generated_dir().join("objects")
     }
 
-    pub(crate) fn object_gitconfig(&self, digest: &str) -> PathBuf {
-        self.objects_dir().join(format!("{digest}.gitconfig"))
+    pub(crate) fn object_gitconfig(&self, profile: &str) -> PathBuf {
+        self.objects_dir().join(format!("{profile}.gitconfig"))
     }
 }
 

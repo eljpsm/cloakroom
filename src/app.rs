@@ -175,15 +175,15 @@ fn ensure_remote_rule_support(support: crate::git::RemoteRuleSupport) -> anyhow:
 /// Objects first, then the root that points at them, then pruning of what the
 /// root no longer names. Git may read these files at any moment, and at every
 /// point in this sequence every path the root names exists. A failure part
-/// way leaves the previous root intact and some unreferenced objects behind,
-/// which the next apply prunes and doctor reports meanwhile.
+/// way leaves the previous root in place. The next apply finishes the job and
+/// doctor reports it meanwhile.
 fn write_generated(layout: &Layout, config: &Config) -> anyhow::Result<()> {
     let compiled = crate::render::compile(config);
     std::fs::create_dir_all(layout.objects_dir())?;
-    for (digest, contents) in &compiled.objects {
+    for (profile, contents) in &compiled.objects {
         report_write(
-            file_io::write_atomic(&layout.object_gitconfig(digest), contents)?,
-            format!("generated/objects/{digest}.gitconfig"),
+            file_io::write_atomic(&layout.object_gitconfig(profile), contents)?,
+            format!("generated/objects/{profile}.gitconfig"),
         );
     }
     report_write(

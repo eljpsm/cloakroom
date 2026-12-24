@@ -11,7 +11,7 @@
 //! ```text
 //! config.toml                             hand edited, the only source of truth
 //! generated/root.gitconfig                includeIf conditions, nothing else
-//! generated/objects/<sha256>.gitconfig    one [user] block per profile
+//! generated/objects/<profile>.gitconfig   one [user] block per profile
 //! ```
 //!
 //! Only root.gitconfig is named in the user's global gitconfig, and the
