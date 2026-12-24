@@ -176,32 +176,31 @@ fn ensure_remote_rule_support(support: crate::git::RemoteRuleSupport) -> anyhow:
 /// root no longer names. Git may read these files at any moment, and at every
 /// point in this sequence every path the root names exists. A failure part
 /// way leaves the previous root in place. The next apply finishes the job and
-/// doctor reports it meanwhile.
+/// doctor reports it meanwhile. Printing waits until the end, so a reader that
+/// closes the pipe early cannot stop the run half way.
 fn write_generated(layout: &Layout, config: &Config) -> anyhow::Result<()> {
     let compiled = crate::render::compile(config);
     std::fs::create_dir_all(layout.objects_dir())?;
+    let mut lines = Vec::new();
     for (profile, contents) in &compiled.objects {
-        report_write(
-            file_io::write_atomic(&layout.object_gitconfig(profile), contents)?,
-            format!("generated/objects/{profile}.gitconfig"),
-        );
+        if file_io::write_atomic(&layout.object_gitconfig(profile), contents)?
+            == WriteOutcome::Wrote
+        {
+            lines.push(format!("wrote generated/objects/{profile}.gitconfig"));
+        }
     }
-    report_write(
-        file_io::write_atomic(&layout.root_gitconfig(), &compiled.root)?,
-        "generated/root.gitconfig".to_owned(),
-    );
+    if file_io::write_atomic(&layout.root_gitconfig(), &compiled.root)? == WriteOutcome::Wrote {
+        lines.push("wrote generated/root.gitconfig".to_owned());
+    }
     let keep: BTreeSet<String> = compiled.objects.keys().cloned().collect();
     for name in file_io::prune_objects(&layout.objects_dir(), &keep)? {
-        println!("removed generated/objects/{name}");
+        lines.push(format!("removed generated/objects/{name}"));
     }
+    if lines.is_empty() {
+        lines.push("generated files unchanged".to_owned());
+    }
+    println!("{}", lines.join("\n"));
     Ok(())
-}
-
-fn report_write(outcome: WriteOutcome, name: String) {
-    match outcome {
-        WriteOutcome::Wrote => println!("wrote {name}"),
-        WriteOutcome::Unchanged => println!("unchanged {name}"),
-    }
 }
 
 /// Print the identity report for the current directory. The report decides

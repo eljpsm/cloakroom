@@ -344,7 +344,7 @@ fn init_keeps_a_dangling_config_symlink() {
     assert!(stdout(&output).contains("failed to read"));
 }
 
-/// Byte-for-byte output, then a second run that reports only "unchanged".
+/// Byte-for-byte output, then a second run that says nothing changed.
 /// The second half is the real claim: apply is idempotent, so it can be run
 /// from a shell hook without rewriting files git may be reading.
 #[test]
@@ -369,9 +369,7 @@ fn apply_renders_the_golden_bytes_deterministically() {
         GOLDEN_WORK_PROFILE
     );
     // The second run touched nothing.
-    for line in stdout(&output).lines() {
-        assert!(line.starts_with("unchanged "), "unexpected line: {line}");
-    }
+    assert_eq!(stdout(&output), "generated files unchanged\n");
 }
 
 #[test]
