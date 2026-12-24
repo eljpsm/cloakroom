@@ -71,7 +71,8 @@ const STARTER_CONFIG: &str = "\
 #
 # Profiles are identities. Rules select a profile by repository location
 # (path, git's gitdir condition) or by remote URL (remotes, git's hasconfig
-# condition). When several rules match, the last one wins.
+# condition). When several rules match, the last one wins. A path must end in /
+# to match the repositories below it.
 #
 # [profiles.personal]
 # name = \"Your Name\"

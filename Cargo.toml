@@ -2,8 +2,8 @@
 name = "cloakroom"
 version = "0.1.0"
 edition = "2024"
-# Floor set by the un-deprecation of std::env::home_dir, 1.87.
-rust-version = "1.87"
+# Floor set by let chains, 1.88.
+rust-version = "1.88"
 license = "GPL-3.0-or-later"
 autolib = false
 publish = false
