@@ -215,4 +215,15 @@ remotes = [
         };
         assert!(render_profile("work", &profile).contains(r#"name = "Pat \"Slash\\\" Person""#));
     }
+
+    /// Git refuses to run at all with a root it cannot parse.
+    #[test]
+    fn quotes_are_escaped_in_conditions() {
+        let raw: RawConfig = toml::from_str(
+            "[profiles.a]\nname = \"A\"\nemail = \"a@b\"\n[[rules]]\nprofile = \"a\"\npath = '~/a\"b/'\n",
+        )
+        .unwrap();
+        let root = compile(&config::validate(raw).unwrap()).root;
+        assert!(root.contains(r#"[includeIf "gitdir:~/a\"b/"]"#), "{root}");
+    }
 }

@@ -299,6 +299,7 @@ remotes = [
         assert!(
             toml::from_str::<RawConfig>("[[rules]]\nprofile = \"a\"\npaths = \"x\"\n").is_err()
         );
+        assert!(toml::from_str::<RawConfig>("[[rule]]\nprofile = \"a\"\npath = \"x\"\n").is_err());
     }
 
     /// Assert that validation rejects `text` for the stated reason. Matching
@@ -317,7 +318,7 @@ remotes = [
     fn a_rule_must_reference_a_known_profile() {
         single_finding(
             "[[rules]]\nprofile = \"ghost\"\npath = \"~/x/\"\n",
-            "unknown profile",
+            "rule 1: unknown profile",
         );
     }
 

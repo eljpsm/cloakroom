@@ -98,6 +98,22 @@ fn cloakroom(tree: &TempTree, cwd: &Path, args: &[&str]) -> Output {
     command.output().unwrap()
 }
 
+/// Run the binary with a shell script as the only git on PATH, to stand in for
+/// a git that is not installed here.
+#[cfg(unix)]
+fn cloakroom_with_git(tree: &TempTree, script: &str, args: &[&str]) -> Output {
+    // A child makes the copy that runs. A file this process wrote itself can
+    // be busy while another test forks.
+    let (source, git) = (tree.home().join("script"), tree.home().join("git"));
+    std::fs::write(&source, format!("#!/bin/sh\n{script}\n")).unwrap();
+    let installed = Command::new("install").args([&source, &git]).status();
+    assert!(installed.unwrap().success());
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cloakroom"));
+    command.args(args).env("PATH", tree.home());
+    sandbox(&mut command, tree);
+    command.output().unwrap()
+}
+
 /// Run git for test setup or inspection. Asserts success, because this is
 /// never the thing under test and a silent failure here would show up as a
 /// confusing assertion somewhere else.
@@ -236,19 +252,31 @@ fn repo(tree: &TempTree, relative: &str) -> PathBuf {
 #[test]
 fn init_creates_the_tree_and_exactly_one_managed_include() {
     let tree = TempTree::new("init");
+    // The user's own include has to survive.
+    git(
+        &tree,
+        &tree.home(),
+        &["config", "--global", "include.path", "~/own.gitconfig"],
+    );
     let output = cloakroom(&tree, &tree.home(), &["init"]);
     assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
 
     assert!(tree.config_dir().join("config.toml").is_file());
     assert!(tree.config_dir().join("generated/root.gitconfig").is_file());
     assert!(tree.config_dir().join("generated/objects").is_dir());
-    assert_eq!(global_include_paths(&tree), [INCLUDE_PATH]);
+    assert_eq!(
+        global_include_paths(&tree),
+        ["~/own.gitconfig", INCLUDE_PATH]
+    );
 
     // Re-running must not add a second include or rewrite the config.
     let before = std::fs::read_to_string(tree.config_dir().join("config.toml")).unwrap();
     let output = cloakroom(&tree, &tree.home(), &["init"]);
     assert_eq!(code(&output), 0);
-    assert_eq!(global_include_paths(&tree), [INCLUDE_PATH]);
+    assert_eq!(
+        global_include_paths(&tree),
+        ["~/own.gitconfig", INCLUDE_PATH]
+    );
     let after = std::fs::read_to_string(tree.config_dir().join("config.toml")).unwrap();
     assert_eq!(before, after);
 }
@@ -342,6 +370,26 @@ fn apply_requires_a_config() {
     let output = cloakroom(&tree, &tree.home(), &["apply"]);
     assert_eq!(code(&output), 2);
     assert!(stderr(&output).contains("run cloakroom init"));
+}
+
+/// An old git reads `hasconfig` as false, so remote rules would silently never
+/// match. A version that does not parse is refused as well.
+#[cfg(unix)]
+#[test]
+fn apply_refuses_remote_rules_on_an_old_git() {
+    for (config, version, expected) in [
+        (SAMPLE, "2.35.0", 2),
+        (SAMPLE, "unknown", 2),
+        (SAMPLE, "2.36.0", 0),
+        (SAMPLE_ALL_USED, "2.35.0", 0),
+    ] {
+        let tree = TempTree::new("old-git");
+        tree.write_config(config);
+        let script = format!("echo git version {version}");
+        let output = cloakroom_with_git(&tree, &script, &["apply"]);
+        assert_eq!(code(&output), expected, "stderr: {}", stderr(&output));
+        assert_eq!(stderr(&output).contains("2.36"), expected == 2);
+    }
 }
 
 /// Init compiles before it touches the global gitconfig. A config that does
@@ -614,6 +662,7 @@ fn doctor_flags_a_local_identity_override() {
         report.contains("cloakroom profile work sets \"pat@work.example\""),
         "report: {report}"
     );
+    assert!(!report.contains("ok: the identity"), "report: {report}");
 }
 
 #[test]
@@ -743,21 +792,29 @@ fn apply_keeps_the_previous_root_when_an_object_write_fails() {
     assert_eq!(tree.read_generated("root.gitconfig"), root_before);
 }
 
+/// Global scope, like the profile itself, so only the origin differs.
 #[test]
-fn status_flags_a_name_override_on_a_selected_profile() {
-    let tree = TempTree::new("status-name-override");
-    tree.write_config(SAMPLE_ALL_USED);
-    cloakroom(&tree, &tree.home(), &["init"]);
-    let repo = repo(&tree, "src/work/app");
-    git(&tree, &repo, &["config", "user.name", "Different Name"]);
+fn status_flags_an_override_on_a_selected_profile() {
+    for (key, value, shown, absent) in [
+        ("user.name", "Different Name", "name from:", "email from:"),
+        ("user.email", "a@b.example", "email from:", "name from:"),
+    ] {
+        let tree = TempTree::new("status-override");
+        tree.write_config(SAMPLE_ALL_USED);
+        cloakroom(&tree, &tree.home(), &["init"]);
+        let repo = repo(&tree, "src/work/app");
+        git(&tree, &repo, &["config", "--global", key, value]);
 
-    let output = cloakroom(&tree, &repo, &["status"]);
-    assert_eq!(code(&output), 1, "stdout: {}", stdout(&output));
-    assert!(
-        stdout(&output).contains("work selected, but the identity is overridden"),
-        "stdout: {}",
-        stdout(&output)
-    );
+        let output = cloakroom(&tree, &repo, &["status"]);
+        let report = stdout(&output);
+        assert_eq!(code(&output), 1, "report: {report}");
+        assert!(
+            report.contains("work selected, but the identity is overridden"),
+            "report: {report}"
+        );
+        assert!(report.contains(shown), "report: {report}");
+        assert!(!report.contains(absent), "report: {report}");
+    }
 }
 
 /// Why the marker exists. Two profiles share an email, so the identity alone
