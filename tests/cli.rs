@@ -353,6 +353,7 @@ fn apply_renders_the_golden_bytes_deterministically() {
     tree.write_config(SAMPLE);
     let output = cloakroom(&tree, &tree.home(), &["apply"]);
     assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    assert!(stdout(&output).contains("wrote generated/objects/work.gitconfig"));
 
     assert_eq!(tree.read_generated("root.gitconfig"), GOLDEN_ROOT);
     assert_eq!(
