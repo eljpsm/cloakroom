@@ -1055,9 +1055,9 @@ fn doctor_flags_an_unreferenced_object() {
     assert!(stdout(&output).contains("belongs to no profile"));
 }
 
-/// A valueless key anywhere in the user's gitconfig used to abort every
-/// report, because cloakroom reads one `git config --list` for all of them.
-/// The key is unrelated to the identity, so the identity must still resolve.
+/// Every report reads one `git config --list`, so a valueless key anywhere in
+/// the user's gitconfig reaches the parser. It is unrelated to the identity,
+/// which must resolve all the same.
 #[test]
 fn reports_survive_a_valueless_key_in_the_gitconfig() {
     let tree = TempTree::new("valueless-key");

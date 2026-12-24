@@ -25,8 +25,7 @@ pub(crate) enum RunStatus {
 
 impl From<RunStatus> for ExitCode {
     fn from(status: RunStatus) -> Self {
-        // These numbers are the CLI contract. They are documented in the
-        // README and scripts branch on them; do not renumber.
+        // Listed in the README.
         Self::from(match status {
             RunStatus::Clean => 0,
             RunStatus::Issues => 1,
