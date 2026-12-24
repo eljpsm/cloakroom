@@ -168,15 +168,15 @@ pub(crate) fn add_global_include(path: &str) -> anyhow::Result<()> {
 
 /// The current git directory, or None outside a repository. It is the path
 /// that `gitdir` conditions match, and a bare repository has one too. Only
-/// "not a git repository" becomes None; any other failure is an error, so an
-/// unreadable repository is never reported as no repository.
+/// a search that found nothing becomes None; any other failure is an error, so
+/// a worktree whose main repository is gone is never reported as no repository.
 pub(crate) fn git_dir() -> anyhow::Result<Option<PathBuf>> {
     let output = run(&["rev-parse", "--absolute-git-dir"])?;
     if output.status.success() {
         let text = String::from_utf8_lossy(&output.stdout);
         return Ok(Some(PathBuf::from(text.trim_end())));
     }
-    if stderr_of(&output).contains("not a git repository") {
+    if stderr_of(&output).contains("not a git repository (or any") {
         return Ok(None);
     }
     anyhow::bail!("git rev-parse failed: {}", stderr_of(&output))
@@ -231,20 +231,21 @@ pub(crate) fn recorded_instead(identity: &EffectiveIdentity) -> anyhow::Result<V
         return Ok(lines);
     };
     let expected = format!("{} <{}>", name.value, email.value);
-    for (role, variable) in [
-        ("author", "GIT_AUTHOR_IDENT"),
-        ("committer", "GIT_COMMITTER_IDENT"),
-    ] {
-        let output = run(&["var", variable])?;
+    for (role, prefix) in [("author", "GIT_AUTHOR_"), ("committer", "GIT_COMMITTER_")] {
+        let output = run(&["var", &format!("{prefix}IDENT")])?;
         if !output.status.success() {
-            anyhow::bail!("git var {variable} failed: {}", stderr_of(&output));
+            // Git ends with the reason, after general advice.
+            let error = stderr_of(&output);
+            let reason = error.lines().last().unwrap_or_default();
+            lines.push(format!("git records no {role}: {reason}"));
+            continue;
         }
         // The timestamp follows the last bracket.
         let text = String::from_utf8_lossy(&output.stdout);
         let recorded = text.rfind('>').map_or(&*text, |end| &text[..=end]);
         if recorded != expected {
             lines.push(format!(
-                "git records {role} {recorded}, not {expected} (git var {variable})"
+                "git records {role} {recorded}, not {expected}; check {prefix}* and {role}.*"
             ));
         }
     }

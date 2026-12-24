@@ -291,7 +291,7 @@ fn check_identity(doctor: &mut Doctor, layout: &Layout) -> anyhow::Result<()> {
             && !same_origin(entry, marker)
         {
             doctor.issue(format!(
-                "{key} {:?} from {} (scope {}) overrides cloakroom profile {}; remove it there",
+                "{key} {:?} from {} (scope {}) overrides cloakroom profile {}",
                 entry.value,
                 origin_display(entry),
                 entry.scope,

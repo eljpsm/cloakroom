@@ -482,6 +482,23 @@ fn status_names_the_profile_for_a_gitdir_match() {
         report.contains("profile:    work (selected by cloakroom)"),
         "report: {report}"
     );
+
+    // A linked worktree counts as its main repository, wherever it lives.
+    git(&tree, &repo, &["commit", "--quiet", "--allow-empty", "-mx"]);
+    git(&tree, &repo, &["worktree", "add", "--quiet", "../../../wt"]);
+    let worktree = tree.home().join("wt");
+    let output = cloakroom(&tree, &worktree, &["status"]);
+    let report = stdout(&output);
+    assert!(
+        report.contains("src/work/app/.git/worktrees/wt\n"),
+        "report: {report}"
+    );
+    assert!(report.contains("profile:    work"), "report: {report}");
+
+    // Without that repository there is nothing to vouch for.
+    std::fs::remove_dir_all(&repo).unwrap();
+    let output = cloakroom(&tree, &worktree, &["doctor"]);
+    assert_eq!(code(&output), 2, "stdout: {}", stdout(&output));
 }
 
 /// The repository sits nowhere near a path rule, so only the remote can
@@ -618,23 +635,24 @@ fn reports_work_in_a_bare_repository() {
     }
 }
 
-/// A worktree removed while a shell is still in it. Git's own message says what
-/// is missing.
+/// A worktree removed while a shell is still in it. Init does not need the
+/// directory. Status does, and git's own message says what is missing.
 #[cfg(unix)]
 #[test]
-fn status_in_a_deleted_directory_says_so() {
+fn init_works_in_a_deleted_directory_and_status_says_so() {
     let tree = TempTree::new("deleted-directory");
     let gone = tree.home().join("gone");
     std::fs::create_dir(&gone).unwrap();
     let mut command = Command::new("sh");
     command
-        .args(["-c", r#"rmdir "$PWD" && exec "$0" status"#])
+        .args(["-c", r#"rmdir "$PWD" && "$0" init && exec "$0" status"#])
         .arg(env!("CARGO_BIN_EXE_cloakroom"))
         .current_dir(&gone);
     sandbox(&mut command, &tree);
     let output = command.output().unwrap();
     assert_eq!(code(&output), 2, "stdout: {}", stdout(&output));
     assert!(stderr(&output).contains("current working directory"));
+    assert_eq!(global_include_paths(&tree), [INCLUDE_PATH]);
 }
 
 /// Git translates "not a git repository", so cloakroom has to ask for English.
@@ -645,7 +663,7 @@ fn status_recognizes_no_repository_in_any_language() {
     let tree = TempTree::new("status-language");
     let script = r#"case "$LC_ALL $*" in
 *config*) ;;
-C\ *) echo "fatal: not a git repository" >&2; exit 128 ;;
+C\ *) echo "fatal: not a git repository (or any of the parent directories): .git" >&2; exit 128 ;;
 *) echo "Schwerwiegend: Kein Git-Repository" >&2; exit 128 ;;
 esac"#;
     let output = cloakroom_with_git(&tree, script, &["status"]);
@@ -782,11 +800,13 @@ fn doctor_flags_a_missing_managed_include() {
     assert!(stdout(&output).contains("does not include"));
 }
 
-/// The email repeats the profile's own, which is an override all the same.
+/// The email repeats the profile's own, which is an override all the same. Git
+/// refuses the empty name, and the report has to survive that.
 #[test]
 fn doctor_flags_a_local_identity_override() {
     for (key, value) in [
         ("user.name", "Someone Else"),
+        ("user.name", ""),
         ("user.email", "pat@work.example"),
     ] {
         let tree = TempTree::new("doctor-override");
@@ -802,6 +822,11 @@ fn doctor_flags_a_local_identity_override() {
             report.contains(&format!(
                 "{key} {value:?} from .git/config (scope local) overrides cloakroom profile work"
             )),
+            "report: {report}"
+        );
+        assert_eq!(
+            report.contains("git records no author: fatal: empty ident name"),
+            value.is_empty(),
             "report: {report}"
         );
         assert!(!report.contains("ok: git uses"), "report: {report}");
@@ -958,8 +983,8 @@ fn reports_flag_an_identity_that_git_does_not_record() {
         let report = stdout(&output);
         assert_eq!(code(&output), 1, "report: {report}");
         for line in [
-            "git records author Pat Work <a@b.example>, not Pat Work <pat@work.example>",
-            "git records committer Pat Work <c@d.example>, not Pat Work <pat@work.example>",
+            "git records author Pat Work <a@b.example>, not Pat Work <pat@work.example>; check GIT_AUTHOR_* and author.*",
+            "git records committer Pat Work <c@d.example>, not Pat Work <pat@work.example>; check GIT_COMMITTER_* and committer.*",
         ] {
             assert!(report.contains(line), "report: {report}");
         }
