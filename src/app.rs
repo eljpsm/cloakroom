@@ -8,14 +8,14 @@ use anyhow::Context;
 
 use crate::cli::{Cli, Command};
 use crate::config::{self, Config};
-use crate::file_io::{self, WriteOutcome};
+use crate::file_io;
 use crate::paths::Layout;
+use crate::status::Report;
 
-/// Overall result of a cloakroom run, ordered from least to most severe.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// Overall result of a cloakroom run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RunStatus {
     /// Everything checked out and every operation succeeded.
-    #[default]
     Clean,
     /// The configuration or the resolved identity needs attention.
     Issues,
@@ -23,21 +23,9 @@ pub(crate) enum RunStatus {
     Failure,
 }
 
-impl RunStatus {
-    /// Combine independent outcomes, retaining the more severe status.
-    pub(crate) const fn combine(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Failure, _) | (_, Self::Failure) => Self::Failure,
-            (Self::Issues, _) | (_, Self::Issues) => Self::Issues,
-            (Self::Clean, Self::Clean) => Self::Clean,
-        }
-    }
-}
-
 impl From<RunStatus> for ExitCode {
     fn from(status: RunStatus) -> Self {
-        // These numbers are the CLI contract. They are documented in the
-        // README and scripts branch on them; do not renumber.
+        // Listed in the README.
         Self::from(match status {
             RunStatus::Clean => 0,
             RunStatus::Issues => 1,
@@ -54,8 +42,8 @@ pub(crate) fn run(cli: Cli) -> RunStatus {
     let result = match cli.command {
         Command::Init => init(),
         Command::Apply => apply(),
-        Command::Status => status(),
-        Command::Doctor => doctor(),
+        Command::Status => print(crate::status::report),
+        Command::Doctor => print(crate::doctor::report),
     };
     result.unwrap_or_else(|err| {
         eprintln!("cloakroom: {err:#}");
@@ -156,26 +144,11 @@ fn apply_with(layout: &Layout) -> anyhow::Result<Option<String>> {
         }
     };
     if config.uses_remote_rules() {
-        ensure_remote_rule_support(crate::git::remote_rule_support()?)?;
+        crate::git::ensure_remote_rule_support()?;
     }
     let changes = write_generated(layout, &config)
         .with_context(|| format!("failed to write {}", layout.generated_dir().display()))?;
     Ok(Some(changes))
-}
-
-/// Remote rules compile to `hasconfig` conditions. Git treats a condition it
-/// does not know as false, so on an old git the generated file would parse
-/// cleanly and never match. Refusing is the only way the user finds out.
-fn ensure_remote_rule_support(support: crate::git::RemoteRuleSupport) -> anyhow::Result<()> {
-    match support {
-        crate::git::RemoteRuleSupport::Supported => Ok(()),
-        crate::git::RemoteRuleSupport::TooOld(major, minor) => anyhow::bail!(
-            "git {major}.{minor} does not support hasconfig conditions; remote rules need git 2.36 or newer"
-        ),
-        crate::git::RemoteRuleSupport::Unknown => {
-            anyhow::bail!("could not parse the git version; remote rules need git 2.36 or newer")
-        }
-    }
 }
 
 /// Publish the compiled tree in an order that keeps it readable throughout.
@@ -190,13 +163,11 @@ fn write_generated(layout: &Layout, config: &Config) -> anyhow::Result<String> {
     std::fs::create_dir_all(layout.objects_dir())?;
     let mut lines = Vec::new();
     for (profile, contents) in &compiled.objects {
-        if file_io::write_atomic(&layout.object_gitconfig(profile), contents)?
-            == WriteOutcome::Wrote
-        {
+        if file_io::write_atomic(&layout.object_gitconfig(profile), contents)? {
             lines.push(format!("wrote generated/objects/{profile}.gitconfig"));
         }
     }
-    if file_io::write_atomic(&layout.root_gitconfig(), &compiled.root)? == WriteOutcome::Wrote {
+    if file_io::write_atomic(&layout.root_gitconfig(), &compiled.root)? {
         lines.push("wrote generated/root.gitconfig".to_owned());
     }
     let keep: BTreeSet<String> = compiled.objects.keys().cloned().collect();
@@ -209,22 +180,10 @@ fn write_generated(layout: &Layout, config: &Config) -> anyhow::Result<String> {
     Ok(lines.join("\n"))
 }
 
-/// Print the identity report for the current directory. The report decides
-/// the status; this only prints it.
-fn status() -> anyhow::Result<RunStatus> {
-    let layout = Layout::from_env()?;
-    let report = crate::status::report(&layout)?;
-    for line in &report.lines {
-        println!("{line}");
-    }
-    Ok(report.status)
-}
-
-/// Print the health report. Read-only, so it is safe to run anywhere, and it
-/// never repairs.
-fn doctor() -> anyhow::Result<RunStatus> {
-    let layout = Layout::from_env()?;
-    let report = crate::doctor::report(&layout)?;
+/// Print what `status` or `doctor` found. The report decides the status. Both
+/// are read-only, so they are safe to run anywhere.
+fn print(report: fn(&Layout) -> anyhow::Result<Report>) -> anyhow::Result<RunStatus> {
+    let report = report(&Layout::from_env()?)?;
     for line in &report.lines {
         println!("{line}");
     }
@@ -236,38 +195,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn status_combination_retains_the_highest_severity() {
-        assert_eq!(RunStatus::Clean.combine(RunStatus::Clean), RunStatus::Clean);
-        assert_eq!(
-            RunStatus::Clean.combine(RunStatus::Issues),
-            RunStatus::Issues
-        );
-        assert_eq!(
-            RunStatus::Issues.combine(RunStatus::Clean),
-            RunStatus::Issues
-        );
-        assert_eq!(
-            RunStatus::Issues.combine(RunStatus::Failure),
-            RunStatus::Failure
-        );
-        assert_eq!(
-            RunStatus::Failure.combine(RunStatus::Clean),
-            RunStatus::Failure
-        );
-    }
-
-    #[test]
     fn the_starter_config_parses_as_an_empty_config() {
         // A fresh init must produce a valid, empty generated tree.
         let config: config::RawConfig = toml::from_str(STARTER_CONFIG).unwrap();
         assert!(config.profiles.is_empty());
         assert!(config.rules.is_empty());
-    }
-
-    #[test]
-    fn remote_rule_preflight_rejects_old_and_unknown_git() {
-        assert!(ensure_remote_rule_support(crate::git::RemoteRuleSupport::Supported).is_ok());
-        assert!(ensure_remote_rule_support(crate::git::RemoteRuleSupport::TooOld(2, 35)).is_err());
-        assert!(ensure_remote_rule_support(crate::git::RemoteRuleSupport::Unknown).is_err());
     }
 }

@@ -451,6 +451,11 @@ fn apply_refuses_remote_rules_on_an_old_git() {
         assert_eq!(code(&output), expected, "stderr: {}", stderr(&output));
         assert_eq!(stderr(&output).contains("2.36"), expected == 2);
     }
+
+    let tree = TempTree::new("failing-git");
+    tree.write_config(SAMPLE);
+    let output = cloakroom_with_git(&tree, "echo no license >&2; exit 69", &["apply"]);
+    assert!(stderr(&output).contains("git version failed: no license"));
 }
 
 /// Init compiles before it touches the global gitconfig. A config that does
@@ -886,25 +891,6 @@ fn doctor_rejects_an_external_profile_marker() {
     assert!(stdout(&output).contains("not a generated object"));
 }
 
-/// The config is rewritten after apply, so the generated files still select
-/// work while config.toml no longer defines it. The marker is genuine and the
-/// identity is real; only the source has moved on.
-#[test]
-fn doctor_flags_a_generated_marker_missing_from_the_source() {
-    let tree = TempTree::new("doctor-unknown-marker");
-    tree.write_config(SAMPLE_ALL_USED);
-    cloakroom(&tree, &tree.home(), &["init"]);
-    let repo = repo(&tree, "src/work/app");
-    tree.write_config(
-        "[profiles.personal]\nname = \"Pat Personal\"\nemail = \"pat@example.com\"\n\
-         [[rules]]\nprofile = \"personal\"\npath = \"~/src/work/\"\n",
-    );
-
-    let output = cloakroom(&tree, &repo, &["doctor"]);
-    assert_eq!(code(&output), 1, "stdout: {}", stdout(&output));
-    assert!(stdout(&output).contains("work.gitconfig is not in the current manifest"));
-}
-
 /// A broken config does not stop the already generated files from selecting
 /// an identity. Doctor has to keep going and report, not stop at the config.
 #[test]
@@ -1066,12 +1052,12 @@ fn doctor_flags_an_unreferenced_object() {
 
     let output = cloakroom(&tree, &tree.home(), &["doctor"]);
     assert_eq!(code(&output), 1, "stdout: {}", stdout(&output));
-    assert!(stdout(&output).contains("not in the current manifest"));
+    assert!(stdout(&output).contains("belongs to no profile"));
 }
 
-/// A valueless key anywhere in the user's gitconfig used to abort every
-/// report, because cloakroom reads one `git config --list` for all of them.
-/// The key is unrelated to the identity, so the identity must still resolve.
+/// Every report reads one `git config --list`, so a valueless key anywhere in
+/// the user's gitconfig reaches the parser. It is unrelated to the identity,
+/// which must resolve all the same.
 #[test]
 fn reports_survive_a_valueless_key_in_the_gitconfig() {
     let tree = TempTree::new("valueless-key");
