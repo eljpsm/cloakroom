@@ -18,17 +18,12 @@ use crate::paths::Layout;
 use crate::render;
 use crate::status::{is_generated_marker, origin_display, same_origin};
 
-pub(crate) struct Report {
-    pub lines: Vec<String>,
-    pub status: RunStatus,
-}
-
 /// Collects report lines and the worst status seen. Checks push findings and
 /// carry on, so one run lists everything that is wrong rather than the first
 /// thing.
-struct Doctor {
-    lines: Vec<String>,
-    status: RunStatus,
+pub(crate) struct Doctor {
+    pub lines: Vec<String>,
+    pub status: RunStatus,
 }
 
 impl Doctor {
@@ -43,7 +38,7 @@ impl Doctor {
 
     fn issue(&mut self, message: impl Display) {
         self.lines.push(format!("issue: {message}"));
-        self.status = self.status.combine(RunStatus::Issues);
+        self.status = RunStatus::Issues;
     }
 }
 
@@ -51,7 +46,7 @@ impl Doctor {
 /// then the files it should have produced, then git's ability to use them,
 /// then what git resolves in this repository. Only the generated-file check
 /// depends on an earlier one, since comparing files needs a config to compile.
-pub(crate) fn report(layout: &Layout) -> anyhow::Result<Report> {
+pub(crate) fn report(layout: &Layout) -> anyhow::Result<Doctor> {
     let mut doctor = Doctor {
         lines: Vec::new(),
         status: RunStatus::Clean,
@@ -62,13 +57,12 @@ pub(crate) fn report(layout: &Layout) -> anyhow::Result<Report> {
         check_generated(&mut doctor, layout, config);
     }
     check_include(&mut doctor, layout)?;
-    check_git_version(&mut doctor, config.as_ref())?;
+    if config.as_ref().is_some_and(Config::uses_remote_rules) {
+        check_git_version(&mut doctor);
+    }
     check_identity(&mut doctor, layout)?;
 
-    Ok(Report {
-        lines: doctor.lines,
-        status: doctor.status,
-    })
+    Ok(doctor)
 }
 
 /// Returns the config only when it parses and validates; later checks that
@@ -214,27 +208,14 @@ fn check_include(doctor: &mut Doctor, layout: &Layout) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Only asked when the config actually uses remote rules. Path rules work on
-/// any git with conditional includes, and reporting a version that does not
-/// matter would be noise.
-fn check_git_version(doctor: &mut Doctor, config: Option<&Config>) -> anyhow::Result<()> {
-    let uses_remotes = config.is_some_and(Config::uses_remote_rules);
-    if !uses_remotes {
-        return Ok(());
+/// Only asked when the config uses remote rules. Path rules work on any git
+/// with conditional includes, and reporting a version that does not matter
+/// would be noise.
+fn check_git_version(doctor: &mut Doctor) {
+    match git::ensure_remote_rule_support() {
+        Ok(()) => doctor.ok("git is new enough for hasconfig remote rules"),
+        Err(err) => doctor.issue(err),
     }
-    match git::remote_rule_support()? {
-        git::RemoteRuleSupport::TooOld(major, minor) => doctor.issue(format!(
-            "git {}.{} does not support hasconfig conditions; remote rules need git 2.36 or newer",
-            major, minor
-        )),
-        git::RemoteRuleSupport::Supported => {
-            doctor.ok("git is new enough for hasconfig remote rules")
-        }
-        git::RemoteRuleSupport::Unknown => {
-            doctor.issue("could not parse the git version; remote rules need Git 2.36 or newer")
-        }
-    }
-    Ok(())
 }
 
 /// The end-to-end check: what git resolves in this repository, and whether all

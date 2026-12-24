@@ -28,40 +28,20 @@ fn stderr_of(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).trim().to_owned()
 }
 
-/// (major, minor) of the installed git, or None when the version string is
-/// not a shape we recognize.
-pub(crate) fn version() -> anyhow::Result<Option<(u32, u32)>> {
+/// Fail unless this git knows the `hasconfig` condition that remote rules
+/// compile to. An older git reads it as false, so the generated file would
+/// parse cleanly and never match. Refusing is the only way the user finds out,
+/// also when the version does not parse.
+pub(crate) fn ensure_remote_rule_support() -> anyhow::Result<()> {
     let output = run(&["version"])?;
-    if !output.status.success() {
-        anyhow::bail!("git version failed: {}", stderr_of(&output));
+    let version = String::from_utf8_lossy(&output.stdout);
+    if parse_version(&version).is_none_or(|version| version < (2, 36)) {
+        anyhow::bail!(
+            "remote rules need git 2.36 or newer, this is {}",
+            version.trim()
+        );
     }
-    Ok(parse_version(&String::from_utf8_lossy(&output.stdout)))
-}
-
-/// Whether this git understands the `hasconfig` includeIf condition that
-/// remote rules compile to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RemoteRuleSupport {
-    /// git 2.36 or newer.
-    Supported,
-    /// Older git. It parses `hasconfig` as a condition it does not know and
-    /// treats it as false, so remote rules would silently never match.
-    TooOld(u32, u32),
-    /// The version string did not parse. Treated as unsupported, because the
-    /// failure mode of guessing wrong is silent.
-    Unknown,
-}
-
-pub(crate) fn remote_rule_support() -> anyhow::Result<RemoteRuleSupport> {
-    Ok(remote_rule_support_for(version()?))
-}
-
-fn remote_rule_support_for(version: Option<(u32, u32)>) -> RemoteRuleSupport {
-    match version {
-        Some(version) if version < (2, 36) => RemoteRuleSupport::TooOld(version.0, version.1),
-        Some(_) => RemoteRuleSupport::Supported,
-        None => RemoteRuleSupport::Unknown,
-    }
+    Ok(())
 }
 
 /// "git version 2.43.0" -> (2, 43). Platform suffixes fall away.
@@ -322,19 +302,6 @@ mod tests {
             Some((2, 39))
         );
         assert_eq!(parse_version("nonsense"), None);
-    }
-
-    #[test]
-    fn remote_rule_support_is_conservative() {
-        assert_eq!(
-            remote_rule_support_for(Some((2, 35))),
-            RemoteRuleSupport::TooOld(2, 35)
-        );
-        assert_eq!(
-            remote_rule_support_for(Some((2, 36))),
-            RemoteRuleSupport::Supported
-        );
-        assert_eq!(remote_rule_support_for(None), RemoteRuleSupport::Unknown);
     }
 
     /// user.name appears twice, global then local, as it would for a
