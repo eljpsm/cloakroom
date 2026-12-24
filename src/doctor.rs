@@ -249,7 +249,7 @@ fn check_identity(
     layout: &Layout,
     config: Option<&Config>,
 ) -> anyhow::Result<()> {
-    if git::repo_toplevel(cwd)?.is_none() {
+    if git::git_dir(cwd)?.is_none() {
         doctor.note("not inside a git repository; identity checks skipped");
         return Ok(());
     }

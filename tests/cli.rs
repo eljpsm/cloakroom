@@ -574,7 +574,26 @@ fn status_outside_a_repository_still_reports() {
     let tree = TempTree::new("status-norepo");
     let output = cloakroom(&tree, &tree.home(), &["status"]);
     let report = stdout(&output);
-    assert!(report.contains("repository: none"), "report: {report}");
+    assert!(report.contains("git dir:    none"), "report: {report}");
+}
+
+/// Git resolves an identity in a bare repository, for tags among others.
+#[test]
+fn reports_work_in_a_bare_repository() {
+    let tree = TempTree::new("bare");
+    tree.write_config(SAMPLE_ALL_USED);
+    cloakroom(&tree, &tree.home(), &["init"]);
+    let bare = tree.home().join("src/work/app.git");
+    git(
+        &tree,
+        &tree.home(),
+        &["init", "--quiet", "--bare", bare.to_str().unwrap()],
+    );
+
+    for report in ["status", "doctor"] {
+        let output = cloakroom(&tree, &bare, &[report]);
+        assert_eq!(code(&output), 0, "stderr: {}", stderr(&output));
+    }
 }
 
 /// Git translates "not a git repository", so cloakroom has to ask for English.
@@ -590,7 +609,7 @@ C\ *) echo "fatal: not a git repository" >&2; exit 128 ;;
 esac"#;
     let output = cloakroom_with_git(&tree, script, &["status"]);
     assert!(
-        stdout(&output).contains("repository: none"),
+        stdout(&output).contains("git dir:    none"),
         "stderr: {}",
         stderr(&output)
     );

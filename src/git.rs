@@ -17,7 +17,7 @@ use anyhow::Context;
 /// caller decides what its own nonzero status means.
 fn run(configure: impl FnOnce(&mut Command)) -> anyhow::Result<Output> {
     let mut command = Command::new("git");
-    // Git translates its messages, and `repo_toplevel` matches one of them.
+    // Git translates its messages, and `git_dir` matches one of them.
     command.env("LC_ALL", "C");
     configure(&mut command);
     command
@@ -173,15 +173,16 @@ pub(crate) fn add_global_include(path: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The working tree root containing `cwd`, or None when there is none.
-/// Only "not a git repository" becomes None; any other failure is an error,
-/// so an unreadable repository is never reported as no repository.
-pub(crate) fn repo_toplevel(cwd: &Path) -> anyhow::Result<Option<PathBuf>> {
+/// The git directory for `cwd`, or None outside a repository. It is the path
+/// that `gitdir` conditions match, and a bare repository has one too. Only
+/// "not a git repository" becomes None; any other failure is an error, so an
+/// unreadable repository is never reported as no repository.
+pub(crate) fn git_dir(cwd: &Path) -> anyhow::Result<Option<PathBuf>> {
     let output = run(|command| {
         command
             .arg("-C")
             .arg(cwd)
-            .args(["rev-parse", "--show-toplevel"]);
+            .args(["rev-parse", "--absolute-git-dir"]);
     })?;
     if output.status.success() {
         let text = String::from_utf8_lossy(&output.stdout);

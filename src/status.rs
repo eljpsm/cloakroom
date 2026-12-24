@@ -25,11 +25,10 @@ pub(crate) struct Report {
 pub(crate) fn report(cwd: &Path, layout: &Layout) -> anyhow::Result<Report> {
     let mut lines = Vec::new();
 
-    let toplevel = git::repo_toplevel(cwd)?;
-    match &toplevel {
-        Some(root) => lines.push(format!("repository: {}", root.display())),
+    match git::git_dir(cwd)? {
+        Some(path) => lines.push(format!("git dir:    {}", path.display())),
         None => lines.push(
-            "repository: none (not inside a git repository; showing the fall-through identity)"
+            "git dir:    none (not inside a git repository; showing the fall-through identity)"
                 .to_owned(),
         ),
     }
