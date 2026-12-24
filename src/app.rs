@@ -220,7 +220,7 @@ fn status() -> anyhow::Result<RunStatus> {
 }
 
 /// Print the health report. Read-only, so it is safe to run anywhere, and it
-/// never repairs; every issue line names the command that fixes it.
+/// never repairs.
 fn doctor() -> anyhow::Result<RunStatus> {
     let layout = Layout::from_env()?;
     let report = crate::doctor::report(&layout)?;

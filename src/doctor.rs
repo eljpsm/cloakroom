@@ -2,9 +2,10 @@
 //! include, and the identity git actually resolves. Read-only; it diagnoses
 //! and names the fix, it never repairs.
 //!
-//! Every issue line must name the command that fixes it. A diagnosis the user
-//! cannot act on is worse than silence, and repairing on their behalf would
-//! make doctor unsafe to run when something is already wrong.
+//! Every issue line names what to fix or the command that fixes it. A
+//! diagnosis the user cannot act on is worse than silence, and repairing on
+//! their behalf would make doctor unsafe to run when something is already
+//! wrong.
 
 use std::collections::BTreeMap;
 use std::fmt::Display;
@@ -62,7 +63,7 @@ pub(crate) fn report(layout: &Layout) -> anyhow::Result<Report> {
     }
     check_include(&mut doctor, layout)?;
     check_git_version(&mut doctor, config.as_ref())?;
-    check_identity(&mut doctor, layout, config.as_ref())?;
+    check_identity(&mut doctor, layout)?;
 
     Ok(Report {
         lines: doctor.lines,
@@ -236,18 +237,14 @@ fn check_git_version(doctor: &mut Doctor, config: Option<&Config>) -> anyhow::Re
     Ok(())
 }
 
-/// The end-to-end check: what git resolves in this repository against what
-/// the config says it should be.
+/// The end-to-end check: what git resolves in this repository, and whether all
+/// of it comes from one profile.
 ///
-/// It runs even when the config did not validate, because a broken config
-/// does not stop the previously generated files from selecting an identity,
-/// and that identity is what the user commits with today. The checks that
-/// need the config stop early when there is none.
-fn check_identity(
-    doctor: &mut Doctor,
-    layout: &Layout,
-    config: Option<&Config>,
-) -> anyhow::Result<()> {
+/// It needs no config. A broken one does not stop the previously generated
+/// files from selecting an identity, and that identity is what the user
+/// commits with today. Whether those files are current is `check_generated`'s
+/// question.
+fn check_identity(doctor: &mut Doctor, layout: &Layout) -> anyhow::Result<()> {
     if git::git_dir()?.is_none() {
         doctor.note("not inside a git repository; identity checks skipped");
         return Ok(());
@@ -258,7 +255,7 @@ fn check_identity(
         doctor.issue("no user.name resolves in this repository");
     }
     if identity.email.is_none() {
-        doctor.issue("no user.email resolves in this repository; git will refuse to commit");
+        doctor.issue("no user.email resolves in this repository");
     }
 
     let mut matches = identity.name.is_some() && identity.email.is_some();
@@ -269,8 +266,7 @@ fn check_identity(
 
     let Some(marker) = &identity.profile else {
         if matches {
-            doctor
-                .ok("no cloakroom rule matches this repository; the identity comes from elsewhere");
+            doctor.ok("git uses no cloakroom profile here; the identity comes from elsewhere");
         }
         return Ok(());
     };
@@ -283,50 +279,29 @@ fn check_identity(
         ));
         return Ok(());
     }
-    // The marker is genuine, but there is no config to compare it against.
-    // check_config already said why, so stop rather than repeat it.
-    let Some(config) = config else {
-        return Ok(());
-    };
-    let Some(expected) = config.profiles.get(&marker.value) else {
-        doctor.issue(format!(
-            "cloakroom profile marker {:?} is not in config.toml",
-            marker.value
-        ));
-        return Ok(());
-    };
 
-    // Value and origin both have to agree. A repository that sets user.name
-    // to the same string the profile does is still an override, and saying so
-    // is what makes the next surprise explicable.
-    if let Some(name) = &identity.name
-        && (name.value != expected.name || !same_origin(name, marker))
-    {
-        doctor.issue(format!(
-            "user.name is {:?} from {} (scope {}), but cloakroom profile {} sets {:?}",
-            name.value,
-            origin_display(name),
-            name.scope,
-            marker.value,
-            expected.name
-        ));
-        matches = false;
-    }
-    if let Some(email) = &identity.email
-        && (email.value != expected.email || !same_origin(email, marker))
-    {
-        doctor.issue(format!(
-            "user.email is {:?} from {} (scope {}), but cloakroom profile {} sets {:?}",
-            email.value,
-            origin_display(email),
-            email.scope,
-            marker.value,
-            expected.email
-        ));
-        matches = false;
+    // The origin decides, not the value. A repository that sets user.name to
+    // the same string the profile does is still an override, and saying so is
+    // what makes the next surprise explicable.
+    for (key, entry) in [
+        ("user.name", &identity.name),
+        ("user.email", &identity.email),
+    ] {
+        if let Some(entry) = entry
+            && !same_origin(entry, marker)
+        {
+            doctor.issue(format!(
+                "{key} {:?} from {} (scope {}) overrides cloakroom profile {}; remove it there",
+                entry.value,
+                origin_display(entry),
+                entry.scope,
+                marker.value
+            ));
+            matches = false;
+        }
     }
     if matches {
-        doctor.ok("the identity in this repository matches cloakroom's rules");
+        doctor.ok(format!("git uses profile {} here", marker.value));
     }
     Ok(())
 }

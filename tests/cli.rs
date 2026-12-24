@@ -782,44 +782,34 @@ fn doctor_flags_a_missing_managed_include() {
     assert!(stdout(&output).contains("does not include"));
 }
 
+/// The email repeats the profile's own, which is an override all the same.
 #[test]
 fn doctor_flags_a_local_identity_override() {
-    let tree = TempTree::new("doctor-override");
-    tree.write_config(SAMPLE_ALL_USED);
-    cloakroom(&tree, &tree.home(), &["init"]);
-    let repo = repo(&tree, "src/work/app");
-    git(
-        &tree,
-        &repo,
-        &["config", "user.email", "someone@else.example"],
-    );
+    for (key, value) in [
+        ("user.name", "Someone Else"),
+        ("user.email", "pat@work.example"),
+    ] {
+        let tree = TempTree::new("doctor-override");
+        tree.write_config(SAMPLE_ALL_USED);
+        cloakroom(&tree, &tree.home(), &["init"]);
+        let repo = repo(&tree, "src/work/app");
+        git(&tree, &repo, &["config", key, value]);
 
-    let output = cloakroom(&tree, &repo, &["doctor"]);
-    assert_eq!(code(&output), 1, "stdout: {}", stdout(&output));
-    let report = stdout(&output);
-    assert!(
-        report.contains("cloakroom profile work sets \"pat@work.example\""),
-        "report: {report}"
-    );
-    assert!(!report.contains("ok: the identity"), "report: {report}");
-}
-
-#[test]
-fn doctor_flags_a_local_name_override() {
-    let tree = TempTree::new("doctor-name-override");
-    tree.write_config(SAMPLE_ALL_USED);
-    cloakroom(&tree, &tree.home(), &["init"]);
-    let repo = repo(&tree, "src/work/name-override");
-    git(&tree, &repo, &["config", "user.name", "Someone Else"]);
-
-    let output = cloakroom(&tree, &repo, &["doctor"]);
-    assert_eq!(code(&output), 1, "stdout: {}", stdout(&output));
-    assert!(stdout(&output).contains("cloakroom profile work sets \"Pat Work\""));
+        let output = cloakroom(&tree, &repo, &["doctor"]);
+        let report = stdout(&output);
+        assert_eq!(code(&output), 1, "report: {report}");
+        assert!(
+            report.contains(&format!(
+                "{key} {value:?} from .git/config (scope local) overrides cloakroom profile work"
+            )),
+            "report: {report}"
+        );
+        assert!(!report.contains("ok: git uses"), "report: {report}");
+    }
 }
 
 /// An empty config in a sandbox with no system or global identity. Nothing
-/// is broken; git has no name or email here, and doctor says so
-/// because git will refuse the next commit.
+/// is broken; git has no name or email here, and doctor says so.
 #[test]
 fn doctor_reports_missing_identity_fields() {
     let tree = TempTree::new("doctor-missing-identity");
@@ -887,7 +877,7 @@ fn doctor_flags_a_generated_marker_missing_from_the_source() {
 
     let output = cloakroom(&tree, &repo, &["doctor"]);
     assert_eq!(code(&output), 1, "stdout: {}", stdout(&output));
-    assert!(stdout(&output).contains("profile marker \"work\" is not in config.toml"));
+    assert!(stdout(&output).contains("work.gitconfig is not in the current manifest"));
 }
 
 /// A broken config does not stop the already generated files from selecting
@@ -903,6 +893,7 @@ fn doctor_still_checks_a_selected_identity_when_the_config_is_invalid() {
     let output = cloakroom(&tree, &repo, &["doctor"]);
     assert_eq!(code(&output), 1, "stdout: {}", stdout(&output));
     assert!(stdout(&output).contains("unknown profile"));
+    assert!(stdout(&output).contains("ok: git uses profile work here"));
 }
 
 /// The publish order under failure. A directory is created where the new
@@ -972,7 +963,7 @@ fn reports_flag_an_identity_that_git_does_not_record() {
         ] {
             assert!(report.contains(line), "report: {report}");
         }
-        assert!(!report.contains("ok: the identity"), "report: {report}");
+        assert!(!report.contains("ok: git uses"), "report: {report}");
     }
 }
 
