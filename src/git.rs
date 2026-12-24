@@ -34,6 +34,9 @@ fn stderr_of(output: &Output) -> String {
 /// also when the version does not parse.
 pub(crate) fn ensure_remote_rule_support() -> anyhow::Result<()> {
     let output = run(&["version"])?;
+    if !output.status.success() {
+        anyhow::bail!("git version failed: {}", stderr_of(&output));
+    }
     let version = String::from_utf8_lossy(&output.stdout);
     if parse_version(&version).is_none_or(|version| version < (2, 36)) {
         anyhow::bail!(

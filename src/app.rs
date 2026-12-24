@@ -8,8 +8,9 @@ use anyhow::Context;
 
 use crate::cli::{Cli, Command};
 use crate::config::{self, Config};
-use crate::file_io::{self, WriteOutcome};
+use crate::file_io;
 use crate::paths::Layout;
+use crate::status::Report;
 
 /// Overall result of a cloakroom run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,8 +43,8 @@ pub(crate) fn run(cli: Cli) -> RunStatus {
     let result = match cli.command {
         Command::Init => init(),
         Command::Apply => apply(),
-        Command::Status => status(),
-        Command::Doctor => doctor(),
+        Command::Status => print(crate::status::report),
+        Command::Doctor => print(crate::doctor::report),
     };
     result.unwrap_or_else(|err| {
         eprintln!("cloakroom: {err:#}");
@@ -163,13 +164,11 @@ fn write_generated(layout: &Layout, config: &Config) -> anyhow::Result<String> {
     std::fs::create_dir_all(layout.objects_dir())?;
     let mut lines = Vec::new();
     for (profile, contents) in &compiled.objects {
-        if file_io::write_atomic(&layout.object_gitconfig(profile), contents)?
-            == WriteOutcome::Wrote
-        {
+        if file_io::write_atomic(&layout.object_gitconfig(profile), contents)? {
             lines.push(format!("wrote generated/objects/{profile}.gitconfig"));
         }
     }
-    if file_io::write_atomic(&layout.root_gitconfig(), &compiled.root)? == WriteOutcome::Wrote {
+    if file_io::write_atomic(&layout.root_gitconfig(), &compiled.root)? {
         lines.push("wrote generated/root.gitconfig".to_owned());
     }
     let keep: BTreeSet<String> = compiled.objects.keys().cloned().collect();
@@ -182,22 +181,10 @@ fn write_generated(layout: &Layout, config: &Config) -> anyhow::Result<String> {
     Ok(lines.join("\n"))
 }
 
-/// Print the identity report for the current directory. The report decides
-/// the status; this only prints it.
-fn status() -> anyhow::Result<RunStatus> {
-    let layout = Layout::from_env()?;
-    let report = crate::status::report(&layout)?;
-    for line in &report.lines {
-        println!("{line}");
-    }
-    Ok(report.status)
-}
-
-/// Print the health report. Read-only, so it is safe to run anywhere, and it
-/// never repairs.
-fn doctor() -> anyhow::Result<RunStatus> {
-    let layout = Layout::from_env()?;
-    let report = crate::doctor::report(&layout)?;
+/// Print what `status` or `doctor` found. The report decides the status. Both
+/// are read-only, so they are safe to run anywhere.
+fn print(report: fn(&Layout) -> anyhow::Result<Report>) -> anyhow::Result<RunStatus> {
+    let report = report(&Layout::from_env()?)?;
     for line in &report.lines {
         println!("{line}");
     }

@@ -16,17 +16,11 @@ use crate::config::{self, Config};
 use crate::git;
 use crate::paths::Layout;
 use crate::render;
-use crate::status::{is_generated_marker, origin_display, same_origin};
+use crate::status::{Report, is_generated_marker, origin_display, same_origin};
 
-/// Collects report lines and the worst status seen. Checks push findings and
-/// carry on, so one run lists everything that is wrong rather than the first
-/// thing.
-pub(crate) struct Doctor {
-    pub lines: Vec<String>,
-    pub status: RunStatus,
-}
-
-impl Doctor {
+/// Checks push findings and carry on, so one run lists everything that is wrong
+/// rather than the first thing.
+impl Report {
     fn ok(&mut self, message: impl Display) {
         self.lines.push(format!("ok: {message}"));
     }
@@ -46,8 +40,8 @@ impl Doctor {
 /// then the files it should have produced, then git's ability to use them,
 /// then what git resolves in this repository. Only the generated-file check
 /// depends on an earlier one, since comparing files needs a config to compile.
-pub(crate) fn report(layout: &Layout) -> anyhow::Result<Doctor> {
-    let mut doctor = Doctor {
+pub(crate) fn report(layout: &Layout) -> anyhow::Result<Report> {
+    let mut doctor = Report {
         lines: Vec::new(),
         status: RunStatus::Clean,
     };
@@ -67,7 +61,7 @@ pub(crate) fn report(layout: &Layout) -> anyhow::Result<Doctor> {
 
 /// Returns the config only when it parses and validates; later checks that
 /// depend on a trustworthy config are skipped otherwise.
-fn check_config(doctor: &mut Doctor, layout: &Layout) -> Option<Config> {
+fn check_config(doctor: &mut Report, layout: &Layout) -> Option<Config> {
     let config_file = layout.config_file();
     if config_file.symlink_metadata().is_err() {
         doctor.issue(format!(
@@ -133,11 +127,11 @@ fn check_config(doctor: &mut Doctor, layout: &Layout) -> Option<Config> {
 /// whole test, which is the reason compilation is deterministic. It catches a
 /// hand edit, a half-finished apply, and a config changed since the last one,
 /// without needing to tell them apart.
-fn check_generated(doctor: &mut Doctor, layout: &Layout, config: &Config) {
+fn check_generated(doctor: &mut Report, layout: &Layout, config: &Config) {
     let compiled = render::compile(config);
     // One "ok" line only if nothing was stale, missing, or orphaned.
     let mut fresh = true;
-    let mut check_file = |doctor: &mut Doctor, path: &Path, name: String, expected: &str| {
+    let mut check_file = |doctor: &mut Report, path: &Path, name: String, expected: &str| {
         match std::fs::read(path) {
             Ok(actual) if actual == expected.as_bytes() => {}
             Ok(_) => {
@@ -166,10 +160,10 @@ fn check_generated(doctor: &mut Doctor, layout: &Layout, config: &Config) {
         );
     }
 
-    // An object outside the manifest is not merely clutter. It is a
-    // gitconfig with a [user] block that some old root may still include, so
-    // it is reported rather than ignored. A missing objects/ directory was
-    // already covered by the missing-file checks above.
+    // An object without a profile is not merely clutter. It is a gitconfig with
+    // a [user] block that some old root may still include, so it is reported
+    // rather than ignored. A missing objects/ directory was already covered by
+    // the missing-file checks above.
     if let Ok(entries) = std::fs::read_dir(layout.objects_dir()) {
         for entry in entries.flatten() {
             let name = entry.file_name();
@@ -179,7 +173,7 @@ fn check_generated(doctor: &mut Doctor, layout: &Layout, config: &Config) {
             };
             if !compiled.objects.contains_key(profile) {
                 doctor.issue(format!(
-                    "generated/objects/{name} is not in the current manifest; run cloakroom apply"
+                    "generated/objects/{name} belongs to no profile; run cloakroom apply"
                 ));
                 fresh = false;
             }
@@ -194,7 +188,7 @@ fn check_generated(doctor: &mut Doctor, layout: &Layout, config: &Config) {
 /// Exactly one include, no more and no less. Zero means git never reads any
 /// of this. Duplicates are harmless to git but mean the global gitconfig was
 /// edited by hand, and the user should decide which line to keep.
-fn check_include(doctor: &mut Doctor, layout: &Layout) -> anyhow::Result<()> {
+fn check_include(doctor: &mut Report, layout: &Layout) -> anyhow::Result<()> {
     match git::equivalent_global_include_count(&layout.root_gitconfig())? {
         0 => doctor.issue(format!(
             "global gitconfig does not include {}; run cloakroom init",
@@ -211,7 +205,7 @@ fn check_include(doctor: &mut Doctor, layout: &Layout) -> anyhow::Result<()> {
 /// Only asked when the config uses remote rules. Path rules work on any git
 /// with conditional includes, and reporting a version that does not matter
 /// would be noise.
-fn check_git_version(doctor: &mut Doctor) {
+fn check_git_version(doctor: &mut Report) {
     match git::ensure_remote_rule_support() {
         Ok(()) => doctor.ok("git is new enough for hasconfig remote rules"),
         Err(err) => doctor.issue(err),
@@ -225,7 +219,7 @@ fn check_git_version(doctor: &mut Doctor) {
 /// files from selecting an identity, and that identity is what the user
 /// commits with today. Whether those files are current is `check_generated`'s
 /// question.
-fn check_identity(doctor: &mut Doctor, layout: &Layout) -> anyhow::Result<()> {
+fn check_identity(doctor: &mut Report, layout: &Layout) -> anyhow::Result<()> {
     if git::git_dir()?.is_none() {
         doctor.note("not inside a git repository; identity checks skipped");
         return Ok(());

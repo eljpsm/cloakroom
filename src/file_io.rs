@@ -8,23 +8,16 @@ use std::path::Path;
 
 use tempfile::Builder;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WriteOutcome {
-    /// The contents differed and the file was replaced.
-    Wrote,
-    /// The file already held these bytes and was left alone.
-    Unchanged,
-}
-
-/// Skips the write entirely when the bytes already match, so repeated
-/// applies leave mtimes alone and can report "unchanged" honestly.
+/// Returns whether it wrote. Skips the write entirely when the bytes already
+/// match, so repeated applies leave mtimes alone and can report "unchanged"
+/// honestly.
 ///
 /// The temporary file is created in the target's own directory, because
 /// rename is only atomic within a filesystem. `tempfile` removes it on any
 /// error path, so a failure leaves the old file and nothing else.
-pub(crate) fn write_atomic(path: &Path, contents: &str) -> io::Result<WriteOutcome> {
+pub(crate) fn write_atomic(path: &Path, contents: &str) -> io::Result<bool> {
     if std::fs::read(path).is_ok_and(|existing| existing == contents.as_bytes()) {
-        return Ok(WriteOutcome::Unchanged);
+        return Ok(false);
     }
     let parent = path.parent().ok_or_else(|| {
         io::Error::new(
@@ -38,12 +31,12 @@ pub(crate) fn write_atomic(path: &Path, contents: &str) -> io::Result<WriteOutco
         .tempfile_in(parent)?;
     temporary.as_file_mut().write_all(contents.as_bytes())?;
     temporary.persist(path).map_err(|err| err.error)?;
-    Ok(WriteOutcome::Wrote)
+    Ok(true)
 }
 
-/// Remove object gitconfigs whose profile is no longer in the manifest. Only
-/// `*.gitconfig` files are touched; anything else in the directory is not
-/// cloakroom's to delete. Returns the removed file names, sorted.
+/// Remove object gitconfigs whose profile is gone. Only `*.gitconfig` files are
+/// touched; anything else in the directory is not cloakroom's to delete. Returns
+/// the removed file names, sorted.
 ///
 /// Call this only after the new root is in place. Until then the old root is
 /// still live and the objects it names must still exist.
@@ -74,18 +67,9 @@ mod tests {
     fn writing_creates_and_then_reports_unchanged() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("root.gitconfig");
-        assert_eq!(
-            write_atomic(&path, "content\n").unwrap(),
-            WriteOutcome::Wrote
-        );
-        assert_eq!(
-            write_atomic(&path, "content\n").unwrap(),
-            WriteOutcome::Unchanged
-        );
-        assert_eq!(
-            write_atomic(&path, "changed\n").unwrap(),
-            WriteOutcome::Wrote
-        );
+        assert!(write_atomic(&path, "content\n").unwrap());
+        assert!(!write_atomic(&path, "content\n").unwrap());
+        assert!(write_atomic(&path, "changed\n").unwrap());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "changed\n");
     }
 
