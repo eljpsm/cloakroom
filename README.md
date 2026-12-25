@@ -6,10 +6,10 @@ Context-dependent Git identities compiled to native Git conditional includes.
 
 ```bash
 # Straight from GitHub:
-cargo install --git https://github.com/eljpsm/cloakroom
+cargo install --locked --git https://github.com/eljpsm/cloakroom
 
 # With Nix:
-nix run github:eljpsm/cloakroom
+nix profile add github:eljpsm/cloakroom
 
 # From a clone (installs to ~/.cargo/bin):
 make install
